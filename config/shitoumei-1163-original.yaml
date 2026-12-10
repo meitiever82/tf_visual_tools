@@ -1,0 +1,9 @@
+# Read from the running vehicle on 2026-12-10. Do not overwrite this baseline.
+# calibration string order: roll pitch yaw x y z (degrees, metres)
+base_link_frame_id: base_link
+top_lidar_frame_id: top_lidar_frame
+left_lidar_frame_id: left_lidar_frame
+right_lidar_frame_id: right_lidar_frame
+top_lidar_calibration: "0.899060 -0.242755 1.508588 6.846000 0.000000 2.242000"
+left_lidar_calibration: "1.688524 -0.522140 46.292687 7.074731 2.272320 1.243961"
+right_lidar_calibration: "1.076866 0.483822 -44.654117 7.142208 -2.151021 1.206486"

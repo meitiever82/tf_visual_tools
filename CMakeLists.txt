@@ -20,6 +20,7 @@ find_package(interactive_markers REQUIRED)
 find_package(visualization_msgs REQUIRED)
 find_package(Eigen3 REQUIRED)
 find_package(tf2_geometry_msgs REQUIRED)
+find_package(tf2_msgs REQUIRED)
 
 set(CMAKE_AUTOMOC ON)
 qt5_wrap_cpp(MOC_FILES
@@ -30,7 +31,6 @@ add_library(tf_visual_tools_gui
   src/tf_visual_tools_gui.cpp 
   src/gui_remote_receiver.cpp
   src/tf_manager.cpp
-  src/tf_publisher.cpp 
   ${MOC_FILES})
 
 target_include_directories(tf_visual_tools_gui PUBLIC
@@ -44,7 +44,10 @@ ament_target_dependencies(tf_visual_tools_gui
   interactive_markers
   tf2
   tf2_ros
+  tf2_msgs
   rclcpp
+  geometry_msgs
+  std_msgs
 )
 install(TARGETS tf_visual_tools_gui
         EXPORT export_tf_visual_tools
@@ -59,9 +62,14 @@ ament_target_dependencies(tf_publisher_node
   tf2_ros
   visualization_msgs
   std_msgs
+  tf2_msgs
 )
 target_link_libraries(tf_publisher_node tf_visual_tools_gui)
-install(TARGETS tf_publisher_node
+
+add_executable(tf_import_probe src/tf_import_probe.cpp)
+ament_target_dependencies(tf_import_probe rclcpp tf2 tf2_geometry_msgs)
+target_link_libraries(tf_import_probe tf_visual_tools_gui)
+install(TARGETS tf_publisher_node tf_import_probe
   DESTINATION lib/${PROJECT_NAME}
 )
 install(DIRECTORY include/
@@ -75,12 +83,33 @@ install(DIRECTORY
             config
         DESTINATION share/${PROJECT_NAME}
 )
+install(PROGRAMS scripts/isolate_static_tf_publisher.sh
+                 scripts/resolve_original_parameters.py
+                 scripts/verify_tf_restoration.py
+                 scripts/save_lidar_calibration.py
+        DESTINATION lib/${PROJECT_NAME})
 ament_export_include_directories(include)
 ament_export_targets(export_tf_visual_tools)
 pluginlib_export_plugin_description_file(rviz_common plugin_description.xml)
 
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
+  find_package(ament_cmake_pytest REQUIRED)
+  # Avoid unrelated globally installed pytest plugins with incompatible APIs.
+  set(test_environment
+    PYTEST_DISABLE_PLUGIN_AUTOLOAD=1
+    ROS_LOG_DIR=${CMAKE_CURRENT_BINARY_DIR}/ros_test_logs
+  )
+  ament_add_pytest_test(test_calibration_proxy test/test_calibration_proxy.py
+    TIMEOUT 30
+    ENV ${test_environment}
+  )
+  ament_add_pytest_test(test_save_lidar_calibration test/test_save_lidar_calibration.py
+    ENV ${test_environment}
+  )
+  ament_add_pytest_test(test_verify_tf_restoration test/test_verify_tf_restoration.py
+    ENV ${test_environment}
+  )
   # the following line skips the linter which checks for copyrights
   # comment the line when a copyright and license is added to all source files
   set(ament_cmake_copyright_FOUND TRUE)

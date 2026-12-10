@@ -53,16 +53,40 @@ namespace tf_visual_tools
     // Create a TransformListener to listen to TF updates
     tf_listener_ = std::make_unique<tf2_ros::TransformListener>(*tf_buffer_);
 
+    // The RViz Qt event loop does not spin this private node. Without an
+    // executor the listener cannot receive frames or serve parameter calls.
+    executor_.add_node(this->get_node_base_interface());
+    spin_thread_ = std::thread([this]() { executor_.spin(); });
+
     RCLCPP_INFO(this->get_logger(), "Remote receiver initialized");
 
-    create_tf_pub_ = this->create_publisher<geometry_msgs::msg::TransformStamped>("/rviz_tf_create", 10);
-    remove_tf_pub_ = this->create_publisher<geometry_msgs::msg::TransformStamped>("/rviz_tf_remove", 10);
-    update_tf_pub_ = this->create_publisher<geometry_msgs::msg::TransformStamped>("/rviz_tf_update", 10);
+    auto control_qos = rclcpp::QoS(1).transient_local();
+    create_tf_pub_ = this->create_publisher<geometry_msgs::msg::TransformStamped>("/rviz_tf_create", control_qos);
+    enable_tf_pub_ = this->create_publisher<geometry_msgs::msg::TransformStamped>("/rviz_tf_enable", control_qos);
+    remove_tf_pub_ = this->create_publisher<geometry_msgs::msg::TransformStamped>("/rviz_tf_remove", control_qos);
+    update_tf_pub_ = this->create_publisher<geometry_msgs::msg::TransformStamped>("/rviz_tf_update", control_qos);
+  }
+
+  TFRemoteReceiver::~TFRemoteReceiver()
+  {
+    shutdown();
+  }
+
+  void TFRemoteReceiver::shutdown()
+  {
+    executor_.cancel();
+    if (spin_thread_.joinable())
+      spin_thread_.join();
   }
 
   void TFRemoteReceiver::createTF(const geometry_msgs::msg::TransformStamped &create_tf_msg)
   {
     create_tf_pub_->publish(create_tf_msg);
+  }
+
+  void TFRemoteReceiver::enableTF(const geometry_msgs::msg::TransformStamped &enable_tf_msg)
+  {
+    enable_tf_pub_->publish(enable_tf_msg);
   }
 
   void TFRemoteReceiver::removeTF(const geometry_msgs::msg::TransformStamped &remove_tf_msg)
@@ -77,8 +101,26 @@ namespace tf_visual_tools
 
   std::vector<std::string> TFRemoteReceiver::getTFNames()
   {
+    tf_names_.clear();
     tf_buffer_->_getFrameStrings(tf_names_);
     return tf_names_;
+  }
+
+  bool TFRemoteReceiver::lookupTransform(const std::string &parent, const std::string &child,
+                                         geometry_msgs::msg::TransformStamped &transform,
+                                         std::string &error)
+  {
+    try
+    {
+      transform = tf_buffer_->lookupTransform(parent, child, tf2::TimePointZero,
+                                              tf2::durationFromSec(2.0));
+      return true;
+    }
+    catch (const tf2::TransformException &ex)
+    {
+      error = ex.what();
+      return false;
+    }
   }
 
   void TFRemoteReceiver::addIMarkerMenuPub(int menu_index, const std::string &menu_name)

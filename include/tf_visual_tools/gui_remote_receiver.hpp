@@ -47,8 +47,10 @@
 #include <std_msgs/msg/bool.hpp>
 #include <tf2_ros/transform_listener.h>
 #include <tf2_ros/buffer.h>
+#include <rclcpp/executors/single_threaded_executor.hpp>
 #include <vector>
 #include <string>
+#include <memory>
 
 namespace tf_visual_tools
 {
@@ -64,17 +66,25 @@ namespace tf_visual_tools
     }
 
     void createTF(const geometry_msgs::msg::TransformStamped &create_tf_msg);
+    void enableTF(const geometry_msgs::msg::TransformStamped &enable_tf_msg);
     void removeTF(const geometry_msgs::msg::TransformStamped &remove_tf_msg);
     void updateTF(const geometry_msgs::msg::TransformStamped &update_tf_msg);
     void addIMarkerMenuPub(int menu_index, const std::string &menu_name);
     void publishIMarkerMenuSelection(int menu_index);
+    void shutdown();
 
     std::vector<std::string> getTFNames();
 
+    bool lookupTransform(const std::string &parent, const std::string &child,
+                         geometry_msgs::msg::TransformStamped &transform,
+                         std::string &error);
+
   private:
     TFRemoteReceiver();
+    ~TFRemoteReceiver();
 
     rclcpp::Publisher<geometry_msgs::msg::TransformStamped>::SharedPtr create_tf_pub_;
+    rclcpp::Publisher<geometry_msgs::msg::TransformStamped>::SharedPtr enable_tf_pub_;
     rclcpp::Publisher<geometry_msgs::msg::TransformStamped>::SharedPtr remove_tf_pub_;
     rclcpp::Publisher<geometry_msgs::msg::TransformStamped>::SharedPtr update_tf_pub_;
 
@@ -83,6 +93,8 @@ namespace tf_visual_tools
 
     std::shared_ptr<tf2_ros::Buffer> tf_buffer_;
     std::shared_ptr<tf2_ros::TransformListener> tf_listener_;
+    rclcpp::executors::SingleThreadedExecutor executor_;
+    std::thread spin_thread_;
 
   }; // end class TFRemoteReceiver
 

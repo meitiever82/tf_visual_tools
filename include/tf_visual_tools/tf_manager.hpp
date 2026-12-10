@@ -46,8 +46,14 @@
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <tf2_ros/transform_broadcaster.h>
 #include <tf2/transform_datatypes.h>
+#include <tf2_ros/static_transform_broadcaster.h>
+#include <tf2_msgs/msg/tf_message.hpp>
 
 #include <vector>
+#include <map>
+#include <mutex>
+#include <string>
+#include <algorithm>
 
 namespace tf_visual_tools
 {
@@ -56,17 +62,31 @@ namespace tf_visual_tools
   public:
     RvizTFPublisher();
     void publishTFs();
+    void receiveOriginalTF(const tf2_msgs::msg::TFMessage::SharedPtr msg, bool is_static);
+    void publishCalibratedTF(const geometry_msgs::msg::TransformStamped &tf);
 
   private:
     void removeTF(const geometry_msgs::msg::TransformStamped::SharedPtr remove_tf_msg);
     void createTF(const geometry_msgs::msg::TransformStamped::SharedPtr create_tf_msg);
+    void enableTF(const geometry_msgs::msg::TransformStamped::SharedPtr enable_tf_msg);
     void updateTF(const geometry_msgs::msg::TransformStamped::SharedPtr update_tf_msg);
 
     rclcpp::Subscription<geometry_msgs::msg::TransformStamped>::SharedPtr create_tf_sub_;
+    rclcpp::Subscription<geometry_msgs::msg::TransformStamped>::SharedPtr enable_tf_sub_;
     rclcpp::Subscription<geometry_msgs::msg::TransformStamped>::SharedPtr remove_tf_sub_;
     rclcpp::Subscription<geometry_msgs::msg::TransformStamped>::SharedPtr update_tf_sub_;
 
     std::vector<geometry_msgs::msg::TransformStamped> active_tfs_;
+    bool manage_existing_tf_;
+    std::vector<std::string> managed_children_;
+    std::vector<std::string> overridden_children_;
+    std::map<std::string, geometry_msgs::msg::TransformStamped> original_dynamic_tfs_;
+    std::map<std::string, geometry_msgs::msg::TransformStamped> original_static_tfs_;
+    std::mutex tf_mutex_;
+    rclcpp::Subscription<tf2_msgs::msg::TFMessage>::SharedPtr original_tf_sub_;
+    rclcpp::Subscription<tf2_msgs::msg::TFMessage>::SharedPtr original_static_tf_sub_;
+    rclcpp::Publisher<tf2_msgs::msg::TFMessage>::SharedPtr tf_pub_;
+    rclcpp::Publisher<tf2_msgs::msg::TFMessage>::SharedPtr static_tf_pub_;
   };
 } // namespace tf_visual_tools
 

@@ -54,7 +54,7 @@ int main(int argc, char **argv)
   std::thread spinner_thread([&spinner]()
                              { spinner->spin(); });
 
-  rclcpp::Rate rate(30.0); // hz
+  rclcpp::Rate rate(50.0); // match the vehicle's existing lidar TF publisher
   while (rclcpp::ok())
   {
     tf_pub->publishTFs();
