@@ -31,7 +31,7 @@ ros2 launch tf_visual_tools lidar_calibration.launch.py \
   rviz_config:="$ROOT/install_calibration/tf_visual_tools/share/tf_visual_tools/launch/shitoumei_1163.rviz"
 ```
 
-进入 **Manipulate** 页，点 **Load 3 LiDARs (read only)**。此时可查看、修改
+进入 **Manipulate** 页，依次导入三条直接 TF 边。此时可查看、修改
 六个数值但不会发送给 TF 发布器。不要点击 Enable publishing。
 `start_publisher` 默认是 `false`；现场接管时不要设为 `true`。
 

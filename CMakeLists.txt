@@ -102,7 +102,11 @@ if(BUILD_TESTING)
   )
   ament_add_pytest_test(test_calibration_proxy test/test_calibration_proxy.py
     TIMEOUT 30
-    ENV ${test_environment}
+    ENV ${test_environment} ROS_DOMAIN_ID=172
+  )
+  ament_add_pytest_test(test_generic_tf test/test_generic_tf.py
+    TIMEOUT 40
+    ENV ${test_environment} ROS_DOMAIN_ID=173
   )
   ament_add_pytest_test(test_save_lidar_calibration test/test_save_lidar_calibration.py
     ENV ${test_environment}

@@ -113,12 +113,11 @@ namespace tf_visual_tools
 
   protected Q_SLOTS:
     void setQLineValues(int item_id);
-    void editTFTextValue(QString text);
+    void editTFTextValue();
 
     void incrementDOF();
     void incrementDOF(int dof, double sign);
     void importExistingTF();
-    void loadDefaultLidars();
     void refreshPublishingControls();
 
     void setXYZDelta(QString text);
@@ -144,7 +143,6 @@ namespace tf_visual_tools
     QComboBox *import_parent_;
     QLineEdit *import_child_;
     QPushButton *import_btn_;
-    QPushButton *load_lidars_btn_;
     QPushButton *enable_publishing_btn_;
     QLabel *publishing_status_;
 

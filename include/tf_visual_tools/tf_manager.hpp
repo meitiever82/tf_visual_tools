@@ -64,6 +64,9 @@ namespace tf_visual_tools
     void publishTFs();
     void receiveOriginalTF(const tf2_msgs::msg::TFMessage::SharedPtr msg, bool is_static);
     void publishCalibratedTF(const geometry_msgs::msg::TransformStamped &tf);
+    bool isOverridden(const geometry_msgs::msg::TransformStamped &tf) const;
+    void publishOverriddenTFs();
+    void publishRestoredTF(const geometry_msgs::msg::TransformStamped &tf);
 
   private:
     void removeTF(const geometry_msgs::msg::TransformStamped::SharedPtr remove_tf_msg);
@@ -79,7 +82,7 @@ namespace tf_visual_tools
     std::vector<geometry_msgs::msg::TransformStamped> active_tfs_;
     bool manage_existing_tf_;
     std::vector<std::string> managed_children_;
-    std::vector<std::string> overridden_children_;
+    std::vector<std::string> overridden_tfs_;
     std::map<std::string, geometry_msgs::msg::TransformStamped> original_dynamic_tfs_;
     std::map<std::string, geometry_msgs::msg::TransformStamped> original_static_tfs_;
     std::mutex tf_mutex_;

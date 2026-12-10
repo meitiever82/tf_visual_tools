@@ -108,9 +108,9 @@ class CalibrationProxyTest(unittest.TestCase):
             self.fail('Override was not updated')
         self.assertAlmostEqual(updated.transform.translation.x, 1.25, places=5)
         self.assertAlmostEqual(updated.transform.translation.y, 2.5, places=5)
-        self.remove_pub.publish(updated)
         end = time.monotonic() + 5
         while time.monotonic() < end:
+            self.remove_pub.publish(updated)
             restored = self.wait_tf()
             if abs(restored.transform.translation.x - 1.0) < 1e-5:
                 self.assertAlmostEqual(restored.transform.translation.y, 2.0, places=5)

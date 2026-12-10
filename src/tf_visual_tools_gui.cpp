@@ -510,11 +510,10 @@ namespace tf_visual_tools
     import_parent_ = new QComboBox;
     import_parent_->setEditable(true);
     import_parent_->lineEdit()->setText("base_link");
-    import_child_ = new QLineEdit("top_lidar_frame");
-    import_btn_ = new QPushButton(tr("Import existing (read only)"));
+    import_child_ = new QLineEdit;
+    import_child_->setPlaceholderText("child frame");
+    import_btn_ = new QPushButton(tr("Import direct TF (read only)"));
     connect(import_btn_, &QPushButton::clicked, this, &manipulateTFTab::importExistingTF);
-    load_lidars_btn_ = new QPushButton(tr("Load 3 LiDARs (read only)"));
-    connect(load_lidars_btn_, &QPushButton::clicked, this, &manipulateTFTab::loadDefaultLidars);
 
     QGroupBox *import_section = new QGroupBox(tr("Existing TF calibration"));
     QHBoxLayout *import_row = new QHBoxLayout;
@@ -524,8 +523,7 @@ namespace tf_visual_tools
     import_row->addWidget(import_child_);
     import_row->addWidget(import_btn_);
     QHBoxLayout *load_row = new QHBoxLayout;
-    load_row->addWidget(load_lidars_btn_);
-    QLabel *warning = new QLabel(tr("Import never publishes. Enable only after the original publisher is isolated and the vehicle is stationary."));
+    QLabel *warning = new QLabel(tr("Import a direct parent/child edge. Values stay local until publishing is enabled."));
     warning->setWordWrap(true);
     load_row->addWidget(warning);
     QVBoxLayout *import_layout = new QVBoxLayout;
@@ -585,7 +583,10 @@ namespace tf_visual_tools
       value->setText("0.0");
       value->setProperty("dof", (int)i);
       dof_qline_edits_.push_back(value);
-      connect(dof_qline_edits_[i], SIGNAL(textEdited(const QString &)), this, SLOT(editTFTextValue(const QString &)));
+      value->setValidator(new QDoubleValidator(value));
+      // Do not turn intermediate text such as '-' or an empty field into 0.
+      connect(dof_qline_edits_[i], &QLineEdit::editingFinished,
+              this, &manipulateTFTab::editTFTextValue);
 
       QPushButton *plus = new QPushButton;
       plus->setText("+");
@@ -625,7 +626,7 @@ namespace tf_visual_tools
     enable_publishing_btn_->setCheckable(true);
     enable_publishing_btn_->setStyleSheet("QPushButton:checked { background-color: #a33; color: white; }");
     connect(enable_publishing_btn_, &QPushButton::toggled, this, &manipulateTFTab::setPublishingEnabled);
-    publishing_status_ = new QLabel(tr("Read only: this TF is not being republished."));
+    publishing_status_ = new QLabel(tr("Read only: values are local until Enable publishing is checked."));
     publishing_status_->setWordWrap(true);
     main_layout->insertWidget(0, import_section);
     main_layout->addWidget(enable_publishing_btn_);
@@ -654,7 +655,7 @@ namespace tf_visual_tools
     if (transform.header.frame_id != parent || transform.child_frame_id != child)
     {
       QMessageBox::warning(this, tr("Indirect TF"),
-          tr("This is an indirect transform. Import direct parent/child edges only."));
+          tr("This is a composed transform. Enter its actual direct parent and child frames."));
       return;
     }
     if (std::abs(tf2::Quaternion(transform.transform.rotation.x, transform.transform.rotation.y,
@@ -692,16 +693,6 @@ namespace tf_visual_tools
     updateTFList();
     active_tfs_->setCurrentIndex(active_tfs_->count() - 1);
     setQLineValues(active_tfs_->currentIndex());
-  }
-
-  void manipulateTFTab::loadDefaultLidars()
-  {
-    import_parent_->lineEdit()->setText("base_link");
-    for (const char *child : {"top_lidar_frame", "left_lidar_frame", "right_lidar_frame"})
-    {
-      import_child_->setText(child);
-      importExistingTF();
-    }
   }
 
   void manipulateTFTab::setPublishingEnabled(bool enabled)
@@ -742,10 +733,10 @@ namespace tf_visual_tools
     QSignalBlocker blocker(enable_publishing_btn_);
     enable_publishing_btn_->setChecked(enabled);
     if (valid && active_tf_list_[index].imported_ && !enabled)
-      publishing_status_->setText(tr("Read only: original TF is forwarded unchanged (when proxy is active)."));
+      publishing_status_->setText(tr("Read only: original TF is forwarded unchanged (when proxy is active). Values are local."));
     else
       publishing_status_->setText(enabled ? tr("WARNING: publishing this TF. Do not run a competing publisher.") :
-                                          tr("Read only: this TF is not being republished."));
+                                          tr("Read only: values are local until Enable publishing is checked."));
   }
 
   void manipulateTFTab::updateTFList()
@@ -776,11 +767,19 @@ namespace tf_visual_tools
     refreshPublishingControls();
   }
 
-  void manipulateTFTab::editTFTextValue(QString text)
+  void manipulateTFTab::editTFTextValue()
   {
-    double value = text.toDouble();
-    int dof = (sender()->property("dof")).toInt();
-
+    auto *edit = qobject_cast<QLineEdit *>(sender());
+    if (!edit)
+      return;
+    bool valid = false;
+    const double value = edit->text().toDouble(&valid);
+    if (!valid)
+    {
+      setQLineValues(active_tfs_->currentIndex());
+      return;
+    }
+    const int dof = edit->property("dof").toInt();
     updateTFValues(dof, value);
   }
 
