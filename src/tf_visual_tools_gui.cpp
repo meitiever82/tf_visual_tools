@@ -59,8 +59,6 @@ namespace tf_visual_tools
     new_manipulate_tab_ = new manipulateTFTab();
     tab_widget_->addTab(new_manipulate_tab_, tr("Manipulate"));
     new_create_tab_->manipulate_tab_ = new_manipulate_tab_;
-    // Calibration UI only imports and explicitly enables the three LiDARs.
-    new_create_tab_->setEnabled(false);
 
     new_save_load_tab_ = new saveLoadTFTab();
     tab_widget_->addTab(new_save_load_tab_, tr("Save / Load"));
@@ -412,6 +410,10 @@ namespace tf_visual_tools
     // give tf a chance to update
     rclcpp::sleep_for(std::chrono::milliseconds(250));
 
+    active_tfs_->clear();
+    for (const auto &tf : active_tf_list_)
+      active_tfs_->addItem(tf.name_);
+
     // update from list
     from_->clear();
     from_->lineEdit()->setPlaceholderText("Add new or select existing");
@@ -705,9 +707,19 @@ namespace tf_visual_tools
     }
     if (enabled)
     {
+      const auto &selected_tf = active_tf_list_[index];
+      if (remote_receiver_->calibrationProxyAvailable() && !selected_tf.imported_)
+      {
+        QMessageBox::warning(this, tr("Unknown TF"),
+            tr("In proxy mode, import an existing parent -> child TF or load a complete snapshot first."));
+        enable_publishing_btn_->setChecked(false);
+        return;
+      }
+      const bool proxy = remote_receiver_->calibrationProxyAvailable();
       const auto answer = QMessageBox::warning(this, tr("Confirm TF publishing"),
-          tr("Only continue when the vehicle is stationary and the original publisher has been isolated.\n\n"
-             "Publishing the same parent/child from two nodes causes conflicting TF updates. Continue?"),
+          proxy ? tr("Only continue while stationary with the isolated proxy active. Continue?")
+                : tr("Keep the vehicle stationary. TFVisualTools continuously publishes this adjustment at 50 Hz "
+                     "without stopping or changing the original publisher. Continue?"),
           QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
       if (answer != QMessageBox::Yes)
       {
@@ -732,10 +744,10 @@ namespace tf_visual_tools
     const bool enabled = valid && active_tf_list_[index].publishing_enabled_;
     QSignalBlocker blocker(enable_publishing_btn_);
     enable_publishing_btn_->setChecked(enabled);
-    if (valid && active_tf_list_[index].imported_ && !enabled)
+    if (valid && active_tf_list_[index].imported_ && !enabled && remote_receiver_->calibrationProxyAvailable())
       publishing_status_->setText(tr("Read only: original TF is forwarded unchanged (when proxy is active). Values are local."));
     else
-      publishing_status_->setText(enabled ? tr("WARNING: publishing this TF. Do not run a competing publisher.") :
+      publishing_status_->setText(enabled ? tr("Publishing this adjustment continuously at 50 Hz; original vehicle nodes are unchanged.") :
                                           tr("Read only: values are local until Enable publishing is checked."));
   }
 
@@ -746,7 +758,7 @@ namespace tf_visual_tools
     {
       active_tfs_->addItem(active_tf_list_[i].name_);
     }
-
+    active_tfs_->setCurrentIndex(active_tfs_->count() > 0 ? 0 : -1);
     setQLineValues(active_tfs_->currentIndex());
   }
 
@@ -1021,76 +1033,89 @@ namespace tf_visual_tools
 
     if (directory.length() == 0)
       return;
-
-    full_load_path_ = directory.toStdString();
-    RCLCPP_INFO(rclcpp::get_logger("load"), "load_file = %s", full_load_path_.c_str());
-
-    std::ifstream in_file(full_load_path_);
-    std::string line;
-
-    int id;
-    int result;
-    int imarker;
-    int has_menu;
-    char from[256];
-    char to[256];
-    double x, y, z, roll, pitch, yaw;
-
-    if (in_file.is_open())
+    if (!remote_receiver_->calibrationProxyAvailable())
     {
+      std::ifstream in_file(directory.toStdString());
+      if (!in_file)
+      {
+        QMessageBox::warning(this, tr("Load failed"), tr("Unable to open the selected TF file."));
+        return;
+      }
+      imarker_server_->clear();
+      imarker_server_->applyChanges();
+      active_tf_list_.clear();
+      std::string line;
       while (std::getline(in_file, line))
       {
-        result = sscanf(line.c_str(), "%d %255s %255s %d %d %lf %lf %lf %lf %lf %lf",
-                        &id, from, to, &imarker, &has_menu, &x, &y, &z, &roll, &pitch, &yaw);
-
-        if (result == 11)
-        {
-          // create new tf
-          tf_data new_tf;
-          new_tf.id_ = id;
-          std::string frame_id(from);
-          new_tf.from_ = frame_id;
-          std::string child_frame_id(to);
-          new_tf.to_ = child_frame_id;
-          new_tf.imarker_ = imarker;
-          new_tf.publishing_enabled_ = false;
-          new_tf.imported_ = true;
-          new_tf.values_[0] = x;
-          new_tf.values_[1] = y;
-          new_tf.values_[2] = z;
-          new_tf.values_[3] = roll;
-          new_tf.values_[4] = pitch;
-          new_tf.values_[5] = yaw;
-
-          if (has_menu == 1 || has_menu == 0)
-          {
-            if (new_tf.imarker_)
-              create_tab_->createNewIMarker(new_tf, has_menu == 1);
-          }
-          else
-          {
-            has_menu = 0;
-            RCLCPP_WARN(rclcpp::get_logger("load"), "'has_menu' parameter set to 0. Received bad input.");
-          }
-
-          std::string text = std::to_string(new_tf.id_) + ": " + new_tf.from_ + "-" + new_tf.to_;
-          new_tf.name_ = QString::fromStdString(text);
-
-          active_tf_list_.push_back(new_tf);
-          create_tab_->updateFromList();
-
-        }
-        else
-        {
-          RCLCPP_INFO(rclcpp::get_logger("load"), "skipping line: %s", line.c_str());
-        }
+        if (line.empty() || line[0] == '#')
+          continue;
+        std::istringstream stream(line);
+        tf_data tf;
+        std::string marker;
+        if (!(stream >> tf.id_ >> tf.from_ >> tf.to_ >> tf.imarker_ >> marker))
+          continue;
+        bool valid = true;
+        for (double &value : tf.values_)
+          valid = valid && static_cast<bool>(stream >> value);
+        if (!valid || tf.from_.empty() || tf.to_.empty() || tf.from_ == tf.to_)
+          continue;
+        tf.name_ = QString::fromStdString(tf.from_ + " -> " + tf.to_);
+        tf.publishing_enabled_ = false;
+        tf.imported_ = false;
+        active_tf_list_.push_back(tf);
+        remote_receiver_->createTF(active_tf_list_.back().getTFMsg());
+        if (tf.imarker_)
+          create_tab_->createNewIMarker(tf, false);
       }
+      create_tab_->updateFromList();
+      create_tab_->manipulate_tab_->updateTFList();
+      return;
     }
-    else
+    const auto answer = QMessageBox::warning(this, tr("Load complete TF tree"),
+        tr("This validates the entire current TF tree and enables overrides saved as modified. "
+           "Only continue while stationary with the isolated proxy active. Continue?"),
+        QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+    if (answer != QMessageBox::Yes)
+      return;
+    tf_visual_tools::srv::Snapshot::Response response;
+    if (!remote_receiver_->snapshot("load", directory.toStdString(), response))
     {
-      RCLCPP_ERROR(rclcpp::get_logger("load"), "Unable to open file: %s", full_load_path_.c_str());
+      QMessageBox::warning(this, tr("Load failed"), QString::fromStdString(response.message));
+      return;
     }
-    in_file.close();
+    const std::size_t count = response.effective.size();
+    if (response.original.size() != count || response.is_static.size() != count ||
+        response.modified.size() != count)
+    {
+      QMessageBox::critical(this, tr("Load failed"), tr("Proxy returned an inconsistent TF snapshot."));
+      return;
+    }
+    imarker_server_->clear();
+    imarker_server_->applyChanges();
+    active_tf_list_.clear();
+    for (std::size_t i = 0; i < count; ++i)
+    {
+      tf_data tf;
+      tf.id_ = i;
+      tf.from_ = response.effective[i].header.frame_id;
+      tf.to_ = response.effective[i].child_frame_id;
+      tf.name_ = QString::fromStdString(tf.from_ + " -> " + tf.to_);
+      tf.imarker_ = false;
+      tf.imported_ = true;
+      tf.publishing_enabled_ = response.modified[i];
+      tf.values_[0] = response.effective[i].transform.translation.x;
+      tf.values_[1] = response.effective[i].transform.translation.y;
+      tf.values_[2] = response.effective[i].transform.translation.z;
+      tf2::Quaternion q;
+      tf2::fromMsg(response.effective[i].transform.rotation, q);
+      tf2::Matrix3x3(q).getRPY(tf.values_[3], tf.values_[4], tf.values_[5]);
+      for (int j = 3; j < 6; ++j)
+        tf.values_[j] *= 180.0 / M_PI;
+      active_tf_list_.push_back(tf);
+    }
+    create_tab_->updateFromList();
+    create_tab_->manipulate_tab_->updateTFList();
+    QMessageBox::information(this, tr("Load complete"), QString::fromStdString(response.message));
   }
 
   void saveLoadTFTab::save()
@@ -1113,35 +1138,34 @@ namespace tf_visual_tools
     if (found == std::string::npos)
       full_save_path_ += ".tf";
 
+    if (!remote_receiver_->calibrationProxyAvailable())
+    {
+      std::ofstream out_file(full_save_path_);
+      if (!out_file)
+      {
+        QMessageBox::warning(this, tr("Save failed"), tr("Unable to write the selected TF file."));
+        return;
+      }
+      out_file << "# id from to imarker menus x y z roll pitch yaw\n";
+      out_file << std::setprecision(17);
+      for (const auto &tf : active_tf_list_)
+      {
+        out_file << tf.id_ << ' ' << tf.from_ << ' ' << tf.to_ << ' ' << tf.imarker_ << " 0";
+        for (double value : tf.values_)
+          out_file << ' ' << value;
+        out_file << '\n';
+      }
+      QMessageBox::information(this, tr("Save complete"), tr("Saved the current TF adjustment list."));
+      return;
+    }
+
     RCLCPP_INFO(rclcpp::get_logger("save"), "file saved as = %s", full_save_path_.c_str());
 
-    std::ofstream out_file;
-    out_file.open(full_save_path_);
-
-    std::string header = "#ID FRAME_ID CHILD_FRAME_ID IMARKER HAS_MENU X Y Z ROLL PITCH YAW\n# Angles in degrees; translations in metres.";
-
-    if (out_file.is_open())
-    {
-      out_file << header << std::endl;
-      for (std::size_t i = 0; i < active_tf_list_.size(); i++)
-      {
-        out_file << active_tf_list_[i].id_ << " ";
-        out_file << active_tf_list_[i].from_ << " ";
-        out_file << active_tf_list_[i].to_ << " ";
-        out_file << std::setprecision(17);
-        out_file << active_tf_list_[i].imarker_ << " 0";
-        for (std::size_t j = 0; j < 6; j++)
-        {
-          out_file << " " << active_tf_list_[i].values_[j];
-        }
-        out_file << std::endl;
-      }
-      out_file.close();
-    }
+    tf_visual_tools::srv::Snapshot::Response response;
+    if (!remote_receiver_->snapshot("save", full_save_path_, response))
+      QMessageBox::warning(this, tr("Save failed"), QString::fromStdString(response.message));
     else
-    {
-      RCLCPP_ERROR(rclcpp::get_logger("save"), "Unable to open file: %s", full_save_path_.c_str());
-    }
+      QMessageBox::information(this, tr("Save complete"), QString::fromStdString(response.message));
   }
 
   TFVisualTools::~TFVisualTools() = default;

@@ -1,0 +1,8 @@
+string path
+---
+bool success
+string message
+geometry_msgs/TransformStamped[] original
+geometry_msgs/TransformStamped[] effective
+bool[] is_static
+bool[] modified

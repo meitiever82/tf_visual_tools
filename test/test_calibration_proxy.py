@@ -1,44 +1,45 @@
-"""Isolated ROS_DOMAIN_ID integration test for the TF calibration proxy."""
+"""Isolated ROS_DOMAIN_ID integration test for the generic TF proxy."""
 import os
+from pathlib import Path
 import signal
 import subprocess
+import tempfile
 import time
 import unittest
 from ament_index_python.packages import get_package_prefix
 
 import rclpy
 from geometry_msgs.msg import TransformStamped
+from rclpy.qos import DurabilityPolicy, QoSProfile
 from tf2_msgs.msg import TFMessage
+from tf_visual_tools.srv import Snapshot
 import tf2_ros
 
 
 class CalibrationProxyTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        if int(os.environ.get('ROS_DOMAIN_ID', '0')) == 0:
+            raise RuntimeError('Use an isolated nonzero ROS domain')
         rclpy.init()
         cls.node = rclpy.create_node('calibration_proxy_test')
         cls.buffer = tf2_ros.Buffer()
         cls.listener = tf2_ros.TransformListener(cls.buffer, cls.node)
-        control_qos = rclpy.qos.QoSProfile(depth=1, durability=rclpy.qos.DurabilityPolicy.TRANSIENT_LOCAL)
-        cls.legacy_create_pub = cls.node.create_publisher(TransformStamped, '/rviz_tf_create', 10)
-        cls.legacy_enable_pub = cls.node.create_publisher(TransformStamped, '/rviz_tf_enable', 10)
+        control_qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         cls.create_pub = cls.node.create_publisher(TransformStamped, '/rviz_tf_calibration_create', control_qos)
         cls.update_pub = cls.node.create_publisher(TransformStamped, '/rviz_tf_calibration_update', control_qos)
         cls.enable_pub = cls.node.create_publisher(TransformStamped, '/rviz_tf_calibration_enable', control_qos)
         cls.remove_pub = cls.node.create_publisher(TransformStamped, '/rviz_tf_calibration_remove', control_qos)
         cls.original_dynamic_pub = cls.node.create_publisher(TFMessage, '/tf_original', 10)
-        env = os.environ.copy()
         cls.original = subprocess.Popen(
             [get_package_prefix('tf2_ros') + '/lib/tf2_ros/static_transform_publisher',
-             '--x', '1.0', '--y', '2.0', '--z', '3.0',
-             '--roll', '0.0', '--pitch', '0.0', '--yaw', '0.0',
-             '--frame-id', 'base_link', '--child-frame-id', 'lidar',
-             '--ros-args', '-r', '/tf:=/tf_original',
-             '-r', '/tf_static:=/tf_static_original'], env=env)
+             '--x', '1.0', '--y', '2.0', '--z', '3.0', '--roll', '0.0', '--pitch', '0.0',
+             '--yaw', '0.0', '--frame-id', 'base_link', '--child-frame-id', 'lidar',
+             '--ros-args', '-r', '/tf:=/tf_original', '-r', '/tf_static:=/tf_static_original'])
         cls.proxy = subprocess.Popen(
             [get_package_prefix('tf_visual_tools') + '/lib/tf_visual_tools/tf_publisher_node', '--ros-args',
-             '-r', '__node:=tf_calibration_proxy_test',
-             '-p', 'manage_existing_tf:=true', '-p', 'managed_children:=[lidar]'], env=env)
+             '-r', '__node:=tf_calibration_proxy_test', '-p', 'manage_existing_tf:=true'])
+        cls.directory = tempfile.TemporaryDirectory()
         time.sleep(2)
 
     @classmethod
@@ -54,94 +55,149 @@ class CalibrationProxyTest(unittest.TestCase):
         cls.listener.unregister()
         cls.node.destroy_node()
         rclpy.shutdown()
+        cls.directory.cleanup()
 
-    def wait_tf(self):
-        end = time.monotonic() + 5
-        while time.monotonic() < end:
-            rclpy.spin_once(self.node, timeout_sec=0.1)
-            try:
-                return self.buffer.lookup_transform('base_link', 'lidar', rclpy.time.Time())
-            except tf2_ros.TransformException:
-                pass
-        self.fail('TF was not available')
-
-    def test_original_then_override(self):
-        before = self.wait_tf()
-        self.assertAlmostEqual(before.transform.translation.x, 1.0, places=5)
-        created = TransformStamped()
-        created.header.frame_id = 'base_link'
-        created.child_frame_id = 'lidar'
-        created.transform.translation.x = 100.0
-        created.transform.rotation.w = 1.0
+    def command(self, publisher, parent, child, x):
+        message = TransformStamped()
+        message.header.frame_id = parent
+        message.child_frame_id = child
+        message.transform.translation.x = float(x)
+        message.transform.rotation.w = 1.0
         for _ in range(10):
-            self.create_pub.publish(created)
-            self.legacy_create_pub.publish(created)
-            self.legacy_enable_pub.publish(created)
-            rclpy.spin_once(self.node, timeout_sec=0.1)
-        self.assertAlmostEqual(self.wait_tf().transform.translation.x, 1.0, places=5)
-        created.transform.translation.x = 101.0
-        for _ in range(5):
-            self.update_pub.publish(created)
-            rclpy.spin_once(self.node, timeout_sec=0.1)
-        self.assertAlmostEqual(self.wait_tf().transform.translation.x, 1.0, places=5)
-        end = time.monotonic() + 5
-        while time.monotonic() < end:
-            self.enable_pub.publish(before)
-            before.transform.translation.x = 1.25
-            rclpy.spin_once(self.node, timeout_sec=0.1)
-            try:
-                changed = self.buffer.lookup_transform('base_link', 'lidar', rclpy.time.Time())
-                if abs(changed.transform.translation.x - 1.25) < 1e-5:
-                    break
-            except tf2_ros.TransformException:
-                pass
-        else:
-            self.fail('Override was not created')
-        changed.transform.translation.y = 2.5
-        end = time.monotonic() + 5
-        while time.monotonic() < end:
-            self.update_pub.publish(changed)
-            updated = self.wait_tf()
-            if abs(updated.transform.translation.y - 2.5) < 1e-5:
-                break
-        else:
-            self.fail('Override was not updated')
-        self.assertAlmostEqual(updated.transform.translation.x, 1.25, places=5)
-        self.assertAlmostEqual(updated.transform.translation.y, 2.5, places=5)
-        end = time.monotonic() + 5
-        while time.monotonic() < end:
-            self.remove_pub.publish(updated)
-            restored = self.wait_tf()
-            if abs(restored.transform.translation.x - 1.0) < 1e-5:
-                self.assertAlmostEqual(restored.transform.translation.y, 2.0, places=5)
-                updated.transform.translation.x = 500.0
-                self.update_pub.publish(updated)
-                time.sleep(0.3)
-                self.assertAlmostEqual(self.wait_tf().transform.translation.x, 1.0, places=5)
-                return
-            time.sleep(0.1)
-        self.fail('Removing the override did not restore the original TF')
+            publisher.publish(message)
+            rclpy.spin_once(self.node, timeout_sec=0.05)
+        return message
 
-    def test_dynamic_forwarding(self):
-        message = TFMessage()
-        dynamic = TransformStamped()
-        dynamic.header.stamp = self.node.get_clock().now().to_msg()
-        dynamic.header.frame_id = 'world'
-        dynamic.child_frame_id = 'base_link'
-        dynamic.transform.translation.x = 12.0
-        dynamic.transform.rotation.w = 1.0
-        message.transforms = [dynamic]
-        end = time.monotonic() + 5
+    def wait_x(self, parent, child, value, duration=4):
+        end = time.monotonic() + duration
         while time.monotonic() < end:
-            self.original_dynamic_pub.publish(message)
             rclpy.spin_once(self.node, timeout_sec=0.1)
             try:
-                actual = self.buffer.lookup_transform('world', 'base_link', rclpy.time.Time())
-                if abs(actual.transform.translation.x - 12.0) < 1e-6:
-                    return
+                transform = self.buffer.lookup_transform(parent, child, rclpy.time.Time())
+                if abs(transform.transform.translation.x - value) < 1e-7:
+                    return transform
             except tf2_ros.TransformException:
                 pass
-        self.fail('Dynamic original TF was not forwarded')
+        self.fail(f'{parent}/{child} did not reach {value}')
+
+    def dynamic(self, parent, child, x):
+        message = TransformStamped()
+        message.header.stamp = self.node.get_clock().now().to_msg()
+        message.header.frame_id = parent
+        message.child_frame_id = child
+        message.transform.translation.x = float(x)
+        message.transform.rotation.w = 1.0
+        return message
+
+    def publish_dynamic(self, parent, child, x, count=10):
+        message = TFMessage(transforms=[self.dynamic(parent, child, x)])
+        for _ in range(count):
+            self.original_dynamic_pub.publish(message)
+            rclpy.spin_once(self.node, timeout_sec=0.05)
+
+    def snapshot(self, service, path, expected=True):
+        client = self.node.create_client(Snapshot, '/tf_visual_tools/' + service)
+        self.assertTrue(client.wait_for_service(timeout_sec=2))
+        future = client.call_async(Snapshot.Request(path=str(path)))
+        end = time.monotonic() + 5
+        while not future.done() and time.monotonic() < end:
+            rclpy.spin_once(self.node, timeout_sec=0.1)
+        self.node.destroy_client(client)
+        self.assertTrue(future.done())
+        result = future.result()
+        self.assertEqual(result.success, expected, result.message)
+        return result
+
+    def test_static_update_restore_and_complete_snapshot(self):
+        self.wait_x('base_link', 'lidar', 1.0)
+        self.publish_dynamic('world', 'base_link', 12)
+        self.wait_x('world', 'base_link', 12)
+        changed = self.command(self.enable_pub, 'base_link', 'lidar', 1.25)
+        self.wait_x('base_link', 'lidar', 1.25)
+        changed.transform.translation.y = 2.5
+        self.update_pub.publish(changed)
+        end = time.monotonic() + 2
+        while time.monotonic() < end:
+            rclpy.spin_once(self.node, timeout_sec=0.1)
+        path = Path(self.directory.name) / 'tree.tf'
+        saved = self.snapshot('save_snapshot', path)
+        self.assertEqual(len(saved.original), 2)
+        lines = [line for line in path.read_text().splitlines() if line and not line.startswith('#')]
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(any(line.startswith('1 1 base_link lidar ') and float(line.split()[4]) == 1.0
+                            for line in lines))
+        self.assertTrue(any(line.startswith('0 0 world base_link ') for line in lines))
+        self.command(self.remove_pub, 'base_link', 'lidar', 0)
+        self.wait_x('base_link', 'lidar', 1.0)
+        loaded = self.snapshot('load_snapshot', path)
+        self.assertEqual(len(loaded.original), 2)
+        self.wait_x('base_link', 'lidar', 1.25)
+        self.command(self.remove_pub, 'base_link', 'lidar', 0)
+        self.wait_x('base_link', 'lidar', 1.0)
+        incomplete = Path(self.directory.name) / 'incomplete.tf'
+        incomplete.write_text(lines[0] + '\n')
+        self.assertIn('exactly', self.snapshot('load_snapshot', incomplete, False).message)
+        duplicate = Path(self.directory.name) / 'duplicate.tf'
+        duplicate.write_text('\n'.join(lines + [lines[0]]) + '\n')
+        self.assertIn('Duplicate', self.snapshot('load_snapshot', duplicate, False).message)
+        # Unknown frames cannot create new proxy branches.
+        self.assertFalse(self.buffer.can_transform('unknown', 'sensor', rclpy.time.Time()))
+        self.command(self.remove_pub, 'base_link', 'lidar', 0)
+        self.wait_x('base_link', 'lidar', 1.0)
+
+    def test_dynamic_override_latest_restore_and_timestamp(self):
+        self.publish_dynamic('world_dynamic', 'base_dynamic', 4)
+        self.wait_x('world_dynamic', 'base_dynamic', 4)
+        self.command(self.enable_pub, 'world_dynamic', 'base_dynamic', 5)
+        changed = self.wait_x('world_dynamic', 'base_dynamic', 5)
+        self.publish_dynamic('world_dynamic', 'base_dynamic', 7, count=2)
+        self.wait_x('world_dynamic', 'base_dynamic', 5)
+        self.command(self.remove_pub, 'world_dynamic', 'base_dynamic', 0)
+        self.wait_x('world_dynamic', 'base_dynamic', 7)
+        self.command(self.enable_pub, 'world_dynamic', 'base_dynamic', 6)
+        current = self.node.get_clock().now().nanoseconds
+        changed = self.wait_x('world_dynamic', 'base_dynamic', 6)
+        self.assertGreaterEqual(changed.header.stamp.sec * 10**9 + changed.header.stamp.nanosec, current - 10**9)
+        self.command(self.remove_pub, 'world_dynamic', 'base_dynamic', 0)
+        self.wait_x('world_dynamic', 'base_dynamic', 7)
+
+    def test_static_is_not_periodically_republished(self):
+        self.wait_x('base_link', 'lidar', 1.0)
+        received = []
+        qos = QoSProfile(depth=100, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        subscription = self.node.create_subscription(TFMessage, '/tf_static', lambda msg: received.extend(msg.transforms), qos)
+        end = time.monotonic() + 1.5
+        while time.monotonic() < end:
+            rclpy.spin_once(self.node, timeout_sec=0.1)
+        self.node.destroy_subscription(subscription)
+        # Late-joiner receives one retained message; there must not be a 50 Hz stream.
+        self.assertLessEqual(len(received), 1)
+
+    def test_legacy_topics_and_snapshot_mismatch_are_rejected(self):
+        self.publish_dynamic('legacy_parent', 'legacy_child', 8)
+        self.wait_x('legacy_parent', 'legacy_child', 8)
+        legacy = self.node.create_publisher(TransformStamped, '/rviz_tf_enable', 10)
+        self.command(legacy, 'legacy_parent', 'legacy_child', 99)
+        time.sleep(0.2)
+        with self.assertRaises(AssertionError):
+            self.wait_x('legacy_parent', 'legacy_child', 99, duration=0.5)
+        self.command(self.create_pub, 'unknown', 'sensor', 99)
+        self.command(self.enable_pub, 'unknown', 'sensor', 99)
+        self.assertFalse(self.buffer.can_transform('unknown', 'sensor', rclpy.time.Time()))
+        path = Path(self.directory.name) / 'mismatch.tf'
+        self.snapshot('save_snapshot', path)
+        lines = [line for line in path.read_text().splitlines()
+                 if line and not line.startswith('#')]
+        static = next(line for line in lines if line.startswith('1 '))
+        parts = static.split()
+        parts[4] = '1.75'
+        path.write_text('\n'.join([line if not line.startswith('1 ') else ' '.join(parts)
+                                   for line in lines]) + '\n')
+        self.assertIn('Static original', self.snapshot('load_snapshot', path, False).message)
+        parts[0] = '0'
+        path.write_text('\n'.join([line if not line.startswith('1 ') else ' '.join(parts)
+                                   for line in lines]) + '\n')
+        self.assertIn('static/dynamic type', self.snapshot('load_snapshot', path, False).message)
 
 
 if __name__ == '__main__':

@@ -79,6 +79,7 @@
 #include <QScrollArea>
 #include <stdio.h>
 #include <fstream>
+#include <sstream>
 #include <boost/algorithm/string/trim.hpp>
 #include "ament_index_cpp/get_package_share_directory.hpp"
 #include <memory>

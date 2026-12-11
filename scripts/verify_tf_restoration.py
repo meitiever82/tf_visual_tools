@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only snapshot or comparison of a publisher's effective parameters and TF."""
+"""Read-only snapshot of complete dynamic/static TF trees and node parameters."""
 import argparse
 import json
 from pathlib import Path
@@ -9,10 +9,11 @@ import time
 
 import numpy as np
 import rclpy
+from rcl_interfaces.msg import Parameter as ParameterMsg
 from rcl_interfaces.srv import GetParameters, ListParameters
 from rclpy.parameter import Parameter
-import tf2_ros
-from rcl_interfaces.msg import Parameter as ParameterMsg
+from rclpy.qos import DurabilityPolicy, QoSProfile
+from tf2_msgs.msg import TFMessage
 import yaml
 
 
@@ -21,13 +22,9 @@ def dump(node):
     client_node = rclpy.create_node('calibration_parameter_snapshot')
     try:
         client = client_node.create_client(GetParameters, node + '/get_parameters')
-        if not client.wait_for_service(timeout_sec=5.0):
-            raise RuntimeError('Original parameter service is not available: ' + node)
-        # Use the same DDS participant for listing and reading. Starting a
-        # separate ros2 CLI participant can fail graph discovery on this host.
         list_client = client_node.create_client(ListParameters, node + '/list_parameters')
-        if not list_client.wait_for_service(timeout_sec=5.0):
-            raise RuntimeError('Parameter list service is not available: ' + node)
+        if not client.wait_for_service(timeout_sec=5.0) or not list_client.wait_for_service(timeout_sec=5.0):
+            raise RuntimeError('Parameter services are not available: ' + node)
         list_future = list_client.call_async(ListParameters.Request())
         deadline = time.monotonic() + 5.0
         while not list_future.done() and time.monotonic() < deadline:
@@ -45,44 +42,56 @@ def dump(node):
             raise RuntimeError('Parameter request timed out: ' + node)
         values = {}
         for name, value in zip(names, future.result().values):
-            message = ParameterMsg(name=name, value=value)
-            values[name] = Parameter.from_parameter_msg(message).value
+            values[name] = Parameter.from_parameter_msg(ParameterMsg(name=name, value=value)).value
         return {node: {'ros__parameters': values}}
     finally:
         client_node.destroy_node()
         rclpy.shutdown()
 
 
-def snapshot(node):
+def snapshot(node, isolated_topics=False, expected=None, observe_seconds=5.0):
     rclpy.init()
-    node_handle = rclpy.create_node('calibration_tf_snapshot')
-    buffer = tf2_ros.Buffer()
-    listener = tf2_ros.TransformListener(buffer, node_handle)
+    handle = rclpy.create_node('calibration_tf_snapshot')
     transforms = {}
-    try:
-        for child in ('top_lidar_frame', 'left_lidar_frame', 'right_lidar_frame'):
-            deadline = time.monotonic() + 5.0
-            while time.monotonic() < deadline:
-                rclpy.spin_once(node_handle, timeout_sec=0.1)
-                try:
-                    tf = buffer.lookup_transform('base_link', child, rclpy.time.Time())
-                    break
-                except tf2_ros.TransformException:
-                    continue
-            else:
-                raise RuntimeError(f'Cannot read base_link -> {child}')
+
+    def receive(message, is_static):
+        for tf in message.transforms:
             t, q = tf.transform.translation, tf.transform.rotation
-            transforms[child] = {'translation': [t.x, t.y, t.z], 'quaternion': [q.x, q.y, q.z, q.w]}
-    finally:
-        listener.unregister()
-        node_handle.destroy_node()
-        rclpy.shutdown()
+            key = tf.header.frame_id + '/' + tf.child_frame_id
+            if key in transforms and transforms[key]['is_static'] != is_static:
+                raise RuntimeError('Same TF edge is both static and dynamic: ' + key)
+            transforms[key] = {
+                'parent': tf.header.frame_id, 'child': tf.child_frame_id,
+                'is_static': is_static, 'translation': [t.x, t.y, t.z],
+                'quaternion': [q.x, q.y, q.z, q.w],
+            }
+
+    suffix = '_original' if isolated_topics else ''
+    dynamic = handle.create_subscription(TFMessage, '/tf' + suffix, lambda msg: receive(msg, False), 100)
+    static_qos = QoSProfile(depth=100, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+    static = handle.create_subscription(TFMessage, '/tf_static' + suffix, lambda msg: receive(msg, True), static_qos)
+    # A baseline observes the full configured window. Verification first waits
+    # for every baseline edge, then collects a short settling window for extras.
+    settling_deadline = None
+    deadline = time.monotonic() + observe_seconds
+    while time.monotonic() < deadline:
+        rclpy.spin_once(handle, timeout_sec=0.1)
+        if expected and settling_deadline is None and all(
+                key in transforms and transforms[key]['is_static'] == value['is_static']
+                for key, value in expected.items()):
+            settling_deadline = min(deadline, time.monotonic() + 0.5)
+        if settling_deadline is not None and time.monotonic() >= settling_deadline:
+            break
+    handle.destroy_subscription(dynamic)
+    handle.destroy_subscription(static)
+    handle.destroy_node()
+    rclpy.shutdown()
+    if not transforms:
+        raise RuntimeError('No dynamic or static TF received for snapshot')
     return {'parameters': dump(node), 'transforms': transforms}
 
 
-def equivalent(actual, expected):
-    # Isolated remapping changes the node name and generated QoS override keys.
-    # Restore compares canonical topic names, irrespective of this node's name.
+def equivalent(actual, expected, compare_dynamic_values=True):
     def canonical(parameters):
         node_parameters = next(iter(parameters.values()))['ros__parameters'].copy()
         for original, isolated in [('tf', 'tf_original'), ('tf_static', 'tf_static_original')]:
@@ -91,14 +100,27 @@ def equivalent(actual, expected):
                 if key.startswith(prefix):
                     node_parameters['qos_overrides./' + original + '.' + key[len(prefix):]] = node_parameters.pop(key)
         return node_parameters
+
     differences = {'parameters': canonical(actual['parameters']) != canonical(expected['parameters'])}
-    for child in expected['transforms']:
-        differences[child] = not (
-            np.allclose(actual['transforms'][child]['translation'],
-                        expected['transforms'][child]['translation'], atol=1e-9, rtol=0) and
-            # q and -q represent the same rotation; compare absolute dot products.
-            abs(abs(np.dot(actual['transforms'][child]['quaternion'],
-                           expected['transforms'][child]['quaternion'])) - 1.0) <= 1e-6)
+    actual_transforms = actual['transforms']
+    expected_transforms = expected['transforms']
+    if actual_transforms.keys() != expected_transforms.keys():
+        differences['tree'] = True
+        return differences
+    for key, wanted in expected_transforms.items():
+        observed = actual_transforms[key]
+        # Backward compatibility with the previous child-only, static-only fixture format.
+        if 'parent' not in wanted:
+            differences[key] = not (
+                np.allclose(observed['translation'], wanted['translation'], atol=1e-9, rtol=0) and
+                abs(abs(np.dot(observed['quaternion'], wanted['quaternion'])) - 1.0) <= 1e-6)
+            continue
+        differences[key] = not (
+            observed['parent'] == wanted['parent'] and observed['child'] == wanted['child'] and
+            observed['is_static'] == wanted['is_static'] and
+            (not wanted['is_static'] and not compare_dynamic_values or
+             np.allclose(observed['translation'], wanted['translation'], atol=1e-9, rtol=0) and
+             abs(abs(np.dot(observed['quaternion'], wanted['quaternion'])) - 1.0) <= 1e-6))
     return differences
 
 
@@ -106,42 +128,42 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--snapshot', type=Path)
     parser.add_argument('--verify', type=Path)
-    parser.add_argument('--node', default='/perception/preprocess/static_tf_publisher')
-    parser.add_argument('--compare-node', help='Snapshot this node in memory and compare with --verify')
+    parser.add_argument('--node', required=True)
+    parser.add_argument('--compare-node', help='Compare this node with --verify')
+    parser.add_argument('--isolated-topics', action='store_true')
+    parser.add_argument('--ignore-dynamic-values', action='store_true')
+    parser.add_argument('--observe-seconds', type=float, default=5.0)
     args = parser.parse_args()
     if bool(args.snapshot) == bool(args.verify):
         parser.error('select exactly one of --snapshot and --verify')
     if args.snapshot:
-        args.snapshot.write_text(yaml.safe_dump(snapshot(args.node), sort_keys=False))
+        args.snapshot.write_text(yaml.safe_dump(snapshot(
+            args.node, observe_seconds=args.observe_seconds), sort_keys=False))
         print(args.snapshot)
         return
     expected = yaml.safe_load(args.verify.read_text())
-    if args.compare_node:
-        actual = json.loads(json.dumps(snapshot(args.compare_node)))
-        report_differences(actual, expected)
-        return
     actual = None
-    for attempt in range(10):
+    differences = None
+    for attempt in range(3):
         try:
-            actual = json.loads(json.dumps(snapshot(args.node)))
-            break
+            actual = json.loads(json.dumps(snapshot(
+                args.compare_node or args.node, args.isolated_topics, expected['transforms'])))
+            differences = equivalent(actual, expected, not args.ignore_dynamic_values)
+            if not any(differences.values()):
+                print('Verified effective parameters and complete dynamic/static TF tree.')
+                return
         except (RuntimeError, subprocess.SubprocessError):
-            if attempt == 9:
+            if attempt == 2 and not args.compare_node:
                 raise
             time.sleep(0.5)
-    report_differences(actual, expected)
-
-
-def report_differences(actual, expected):
-    differences = equivalent(actual, expected)
+    if actual is None or differences is None:
+        raise RuntimeError('Unable to read complete TF snapshot')
     if any(differences.values()):
-        for group in ('parameters', *expected['transforms']):
-            if differences[group]:
-                print(f'Restored {group} differ:', file=sys.stderr)
-                print('EXPECTED:', json.dumps(expected.get(group, expected['transforms'].get(group)), indent=2), file=sys.stderr)
-                print('ACTUAL:', json.dumps(actual.get(group, actual['transforms'].get(group)), indent=2), file=sys.stderr)
-        raise RuntimeError('Restored publisher parameters/TF differ from baseline')
-    print('Verified restored effective parameters and all three original LiDAR TF values.')
+        print('EXPECTED:', json.dumps(expected, indent=2), file=sys.stderr)
+        print('ACTUAL:', json.dumps(actual, indent=2), file=sys.stderr)
+        raise RuntimeError('Restored publisher parameters or complete TF tree differ: ' +
+                           ', '.join(key for key, value in differences.items() if value))
+    print('Verified effective parameters and complete dynamic/static TF tree.')
 
 
 if __name__ == '__main__':

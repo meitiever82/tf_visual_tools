@@ -40,6 +40,7 @@
  */
 
 #include <tf_visual_tools/tf_manager.hpp>
+#include <cstdio>
 
 namespace tf_visual_tools
 {
@@ -48,22 +49,30 @@ namespace tf_visual_tools
       : Node("tf_publisher")
   {
     manage_existing_tf_ = this->declare_parameter("manage_existing_tf", false);
-    managed_children_ = this->declare_parameter<std::vector<std::string>>(
-        "managed_children", std::vector<std::string>{});
+    forwarding_enabled_ = this->declare_parameter("forwarding_enabled", manage_existing_tf_);
+    forwarding_callback_handle_ = this->add_on_set_parameters_callback(
+        [this](const std::vector<rclcpp::Parameter> &parameters) {
+          std::lock_guard<std::mutex> lock(tf_mutex_);
+          rcl_interfaces::msg::SetParametersResult result;
+          result.successful = true;
+          for (const auto &parameter : parameters)
+            if (parameter.get_name() == "forwarding_enabled" &&
+                parameter.get_type() == rclcpp::ParameterType::PARAMETER_BOOL)
+            {
+              const bool was_enabled = forwarding_enabled_;
+              forwarding_enabled_ = parameter.as_bool();
+              if (forwarding_enabled_ && !was_enabled)
+                publishCachedTFs();
+            }
+          return result;
+        });
+    this->declare_parameter<std::vector<std::string>>("managed_children", std::vector<std::string>{});
     // Ordinary tf_visual_tools must not claim the vehicle's static TF topic.
     // Only the isolated calibration proxy may publish calibrated static TF.
     if (manage_existing_tf_)
       static_tf_pub_ = this->create_publisher<tf2_msgs::msg::TFMessage>(
           "/tf_static", rclcpp::QoS(100).transient_local());
     tf_pub_ = this->create_publisher<tf2_msgs::msg::TFMessage>("/tf", rclcpp::QoS(100));
-    create_tf_sub_ = this->create_subscription<geometry_msgs::msg::TransformStamped>(
-        "/rviz_tf_create", 10, std::bind(&RvizTFPublisher::createTF, this, std::placeholders::_1));
-    enable_tf_sub_ = this->create_subscription<geometry_msgs::msg::TransformStamped>(
-        "/rviz_tf_enable", 10, std::bind(&RvizTFPublisher::enableTF, this, std::placeholders::_1));
-    remove_tf_sub_ = this->create_subscription<geometry_msgs::msg::TransformStamped>(
-        "/rviz_tf_remove", 10, std::bind(&RvizTFPublisher::removeTF, this, std::placeholders::_1));
-    update_tf_sub_ = this->create_subscription<geometry_msgs::msg::TransformStamped>(
-        "/rviz_tf_update", 10, std::bind(&RvizTFPublisher::updateTF, this, std::placeholders::_1));
     if (manage_existing_tf_)
     {
       auto calibration_qos = rclcpp::QoS(1).transient_local();
@@ -86,6 +95,23 @@ namespace tf_visual_tools
           "/tf_static_original", rclcpp::QoS(100).transient_local(),
           [this](const tf2_msgs::msg::TFMessage::SharedPtr msg) { receiveOriginalTF(msg, true); });
       RCLCPP_WARN(get_logger(), "TF calibration proxy active. Original topics: /tf_original and /tf_static_original");
+      save_snapshot_service_ = this->create_service<tf_visual_tools::srv::Snapshot>(
+          "/tf_visual_tools/save_snapshot",
+          std::bind(&RvizTFPublisher::saveSnapshot, this, std::placeholders::_1, std::placeholders::_2));
+      load_snapshot_service_ = this->create_service<tf_visual_tools::srv::Snapshot>(
+          "/tf_visual_tools/load_snapshot",
+          std::bind(&RvizTFPublisher::loadSnapshot, this, std::placeholders::_1, std::placeholders::_2));
+    }
+    else
+    {
+      create_tf_sub_ = this->create_subscription<geometry_msgs::msg::TransformStamped>(
+          "/rviz_tf_create", 10, std::bind(&RvizTFPublisher::createTF, this, std::placeholders::_1));
+      enable_tf_sub_ = this->create_subscription<geometry_msgs::msg::TransformStamped>(
+          "/rviz_tf_enable", 10, std::bind(&RvizTFPublisher::enableTF, this, std::placeholders::_1));
+      remove_tf_sub_ = this->create_subscription<geometry_msgs::msg::TransformStamped>(
+          "/rviz_tf_remove", 10, std::bind(&RvizTFPublisher::removeTF, this, std::placeholders::_1));
+      update_tf_sub_ = this->create_subscription<geometry_msgs::msg::TransformStamped>(
+          "/rviz_tf_update", 10, std::bind(&RvizTFPublisher::updateTF, this, std::placeholders::_1));
     }
   }
 
@@ -97,9 +123,19 @@ namespace tf_visual_tools
       auto &cache = is_static ? original_static_tfs_ : original_dynamic_tfs_;
       for (const auto &tf : msg->transforms)
       {
-        cache[tf.header.frame_id + "/" + tf.child_frame_id] = tf;
-        if (!isOverridden(tf))
-          forwarded.transforms.push_back(tf);
+        const std::string key = tfKey(tf);
+        const auto previous = cache.find(key);
+        const bool changed = previous == cache.end() ||
+                             (is_static ? !transformEqual(previous->second.transform, tf.transform)
+                                        : previous->second.header.stamp != tf.header.stamp);
+        cache[key] = tf;
+        if (forwarding_enabled_ && changed && !isOverridden(tf))
+        {
+          auto effective = tf;
+          if (!is_static)
+            effective.header.stamp = this->get_clock()->now();
+          forwarded.transforms.push_back(effective);
+        }
       }
     }
     if (forwarded.transforms.empty())
@@ -112,14 +148,15 @@ namespace tf_visual_tools
 
   void RvizTFPublisher::createTF(const geometry_msgs::msg::TransformStamped::SharedPtr create_tf_msg)
   {
+    std::lock_guard<std::mutex> lock(tf_mutex_);
+    const std::string key = tfKey(*create_tf_msg);
     if (manage_existing_tf_ &&
-        std::find(managed_children_.begin(), managed_children_.end(), create_tf_msg->child_frame_id) == managed_children_.end())
+        (!validTransform(*create_tf_msg) ||
+         original_dynamic_tfs_.count(key) == original_static_tfs_.count(key)))
     {
-      RCLCPP_WARN(get_logger(), "Ignoring unmanaged TF %s in calibration proxy mode.",
-                  create_tf_msg->child_frame_id.c_str());
+      RCLCPP_ERROR(get_logger(), "Proxy create requires one valid discovered original TF: %s", key.c_str());
       return;
     }
-    std::lock_guard<std::mutex> lock(tf_mutex_);
     for (auto &tf : active_tfs_)
     {
       if (create_tf_msg->child_frame_id == tf.child_frame_id &&
@@ -134,9 +171,23 @@ namespace tf_visual_tools
 
   void RvizTFPublisher::enableTF(const geometry_msgs::msg::TransformStamped::SharedPtr enable_tf_msg)
   {
-    if (manage_existing_tf_ &&
-        std::find(managed_children_.begin(), managed_children_.end(), enable_tf_msg->child_frame_id) == managed_children_.end())
+    std::lock_guard<std::mutex> lock(tf_mutex_);
+    const std::string key = tfKey(*enable_tf_msg);
+    if (!validTransform(*enable_tf_msg))
+    {
+      RCLCPP_ERROR(get_logger(), "Rejecting non-finite or non-unit transform: %s", key.c_str());
       return;
+    }
+    if (manage_existing_tf_)
+    {
+      const bool dynamic = original_dynamic_tfs_.count(key);
+      const bool is_static = original_static_tfs_.count(key);
+      if (dynamic == is_static)
+      {
+        RCLCPP_ERROR(get_logger(), "TF must have exactly one discovered original source: %s", key.c_str());
+        return;
+      }
+    }
     for (auto &tf : active_tfs_)
     {
       if (tf.child_frame_id == enable_tf_msg->child_frame_id &&
@@ -151,7 +202,6 @@ namespace tf_visual_tools
              tf.header.frame_id == enable_tf_msg->header.frame_id;
     }))
       active_tfs_.push_back(*enable_tf_msg);
-    const std::string key = enable_tf_msg->header.frame_id + "/" + enable_tf_msg->child_frame_id;
     if (std::find(overridden_tfs_.begin(), overridden_tfs_.end(), key) == overridden_tfs_.end())
       overridden_tfs_.push_back(key);
     if (manage_existing_tf_)
@@ -175,6 +225,12 @@ namespace tf_visual_tools
   void RvizTFPublisher::updateTF(const geometry_msgs::msg::TransformStamped::SharedPtr update_tf_msg)
   {
     std::lock_guard<std::mutex> lock(tf_mutex_);
+    if (!validTransform(*update_tf_msg))
+    {
+      RCLCPP_ERROR(get_logger(), "Rejecting non-finite or non-unit transform update: %s",
+                   tfKey(*update_tf_msg).c_str());
+      return;
+    }
     for (std::size_t i = 0; i < active_tfs_.size(); i++)
     {
       if (update_tf_msg->child_frame_id.compare(active_tfs_[i].child_frame_id) == 0 &&
@@ -195,19 +251,29 @@ namespace tf_visual_tools
 
   void RvizTFPublisher::publishCalibratedTF(const geometry_msgs::msg::TransformStamped &tf)
   {
+    if (!forwarding_enabled_)
+      return;
     geometry_msgs::msg::TransformStamped calibrated_tf = tf;
-    calibrated_tf.header.stamp = this->get_clock()->now();
     tf2_msgs::msg::TFMessage msg;
-    msg.transforms.push_back(calibrated_tf);
     // Do not add a dynamic competitor to a transform sourced from /tf_static.
-    if (original_static_tfs_.count(tf.header.frame_id + "/" + tf.child_frame_id))
+    const std::string key = tfKey(tf);
+    if (original_static_tfs_.count(key))
+    {
+      msg.transforms.push_back(tf);
       static_tf_pub_->publish(msg);
+    }
     else
+    {
+      calibrated_tf.header.stamp = this->get_clock()->now();
+      msg.transforms.push_back(calibrated_tf);
       tf_pub_->publish(msg);
+    }
   }
 
   void RvizTFPublisher::publishRestoredTF(const geometry_msgs::msg::TransformStamped &tf)
   {
+    if (!forwarding_enabled_)
+      return;
     const std::string key = tf.header.frame_id + "/" + tf.child_frame_id;
     tf2_msgs::msg::TFMessage restored;
     if (original_static_tfs_.count(key))
@@ -218,18 +284,46 @@ namespace tf_visual_tools
     if (original_dynamic_tfs_.count(key))
     {
       restored.transforms.clear();
-      restored.transforms.push_back(original_dynamic_tfs_.at(key));
+      auto current = original_dynamic_tfs_.at(key);
+      current.header.stamp = this->get_clock()->now();
+      restored.transforms.push_back(current);
       tf_pub_->publish(restored);
     }
   }
 
   void RvizTFPublisher::publishOverriddenTFs()
   {
+    const auto stamp = this->get_clock()->now();
     for (const auto &tf : active_tfs_)
     {
       if (isOverridden(tf))
-        publishCalibratedTF(tf);
+      {
+        const std::string key = tfKey(tf);
+        if (original_dynamic_tfs_.count(key))
+        {
+          tf2_msgs::msg::TFMessage message;
+          auto calibrated = tf;
+          calibrated.header.stamp = stamp;
+          message.transforms.push_back(calibrated);
+          tf_pub_->publish(message);
+        }
+      }
     }
+  }
+
+  void RvizTFPublisher::publishCachedTFs()
+  {
+    tf2_msgs::msg::TFMessage static_message;
+    for (const auto &[key, original] : original_static_tfs_)
+    {
+      const auto override = std::find_if(active_tfs_.begin(), active_tfs_.end(),
+                                         [&key](const auto &tf) { return tfKey(tf) == key; });
+      static_message.transforms.push_back(override == active_tfs_.end() || !isOverridden(*override)
+                                              ? original : *override);
+    }
+    if (!static_message.transforms.empty())
+      static_tf_pub_->publish(static_message);
+    publishOverriddenTFs();
   }
 
   void RvizTFPublisher::publishTFs()
@@ -237,6 +331,21 @@ namespace tf_visual_tools
     std::lock_guard<std::mutex> lock(tf_mutex_);
     if (manage_existing_tf_)
     {
+      if (forwarding_enabled_)
+      {
+        tf2_msgs::msg::TFMessage message;
+        const auto stamp = this->get_clock()->now();
+        for (const auto &[key, tf] : original_dynamic_tfs_)
+        {
+          if (isOverridden(tf))
+            continue;
+          auto current = tf;
+          current.header.stamp = stamp;
+          message.transforms.push_back(current);
+        }
+        if (!message.transforms.empty())
+          tf_pub_->publish(message);
+      }
       publishOverriddenTFs();
       return;
     }
@@ -248,6 +357,126 @@ namespace tf_visual_tools
     }
     if (!msg.transforms.empty())
       tf_pub_->publish(msg);
+  }
+
+  void RvizTFPublisher::saveSnapshot(
+      const tf_visual_tools::srv::Snapshot::Request::SharedPtr request,
+      tf_visual_tools::srv::Snapshot::Response::SharedPtr response)
+  {
+    std::lock_guard<std::mutex> lock(tf_mutex_);
+    try
+    {
+      std::map<std::string, SnapshotEntry> entries;
+      for (const auto &[key, tf] : original_dynamic_tfs_)
+        entries[key] = {tf, tf, false, false};
+      for (const auto &[key, tf] : original_static_tfs_)
+      {
+        if (entries.count(key))
+          throw std::runtime_error("TF is both static and dynamic: " + key);
+        entries[key] = {tf, tf, true, false};
+      }
+      for (const auto &tf : active_tfs_)
+      {
+        if (!isOverridden(tf))
+          continue;
+        auto entry = entries.find(tfKey(tf));
+        if (entry == entries.end())
+          throw std::runtime_error("Override has no original TF: " + tfKey(tf));
+        entry->second.effective = tf;
+        entry->second.modified = true;
+      }
+      response->message = writeSnapshot(request->path, entries);
+      fillSnapshotResponse(entries, response);
+      response->success = true;
+    }
+    catch (const std::exception &error)
+    {
+      response->success = false;
+      response->message = error.what();
+    }
+  }
+
+  void RvizTFPublisher::fillSnapshotResponse(
+      const std::map<std::string, SnapshotEntry> &entries,
+      tf_visual_tools::srv::Snapshot::Response::SharedPtr response)
+  {
+    response->original.clear();
+    response->effective.clear();
+    response->is_static.clear();
+    response->modified.clear();
+    for (const auto &[key, entry] : entries)
+    {
+      response->original.push_back(entry.original);
+      if (!entry.modified)
+      {
+        const auto dynamic = original_dynamic_tfs_.find(key);
+        const auto is_static = original_static_tfs_.find(key);
+        response->effective.push_back(dynamic != original_dynamic_tfs_.end() ? dynamic->second : is_static->second);
+      }
+      else
+        response->effective.push_back(entry.effective);
+      response->is_static.push_back(entry.is_static);
+      response->modified.push_back(entry.modified);
+    }
+  }
+
+  bool RvizTFPublisher::transformEqual(const geometry_msgs::msg::Transform &left,
+                                       const geometry_msgs::msg::Transform &right) const
+  {
+    const auto &a = left.rotation;
+    const auto &b = right.rotation;
+    const double dot = std::abs(a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w);
+    return left.translation == right.translation && std::abs(dot - 1.0) <= 1e-6;
+  }
+
+  void RvizTFPublisher::loadSnapshot(
+      const tf_visual_tools::srv::Snapshot::Request::SharedPtr request,
+      tf_visual_tools::srv::Snapshot::Response::SharedPtr response)
+  {
+    std::lock_guard<std::mutex> lock(tf_mutex_);
+    try
+    {
+      const auto snapshot = readSnapshot(request->path);
+      std::map<std::string, SnapshotEntry> current;
+      for (const auto &[key, tf] : original_dynamic_tfs_)
+        current[key] = {tf, tf, false, false};
+      for (const auto &[key, tf] : original_static_tfs_)
+      {
+        if (!current.emplace(key, SnapshotEntry{tf, tf, true, false}).second)
+          throw std::runtime_error("TF is both static and dynamic: " + key);
+      }
+      if (snapshot.size() != current.size())
+        throw std::runtime_error("Snapshot does not contain exactly the current TF tree");
+      for (const auto &[key, saved] : snapshot)
+      {
+        const auto found = current.find(key);
+        if (found == current.end())
+          throw std::runtime_error("Snapshot TF is missing from the current tree: " + key);
+        if (saved.is_static != found->second.is_static)
+          throw std::runtime_error("Snapshot changes static/dynamic type: " + key);
+        if (saved.is_static && !transformEqual(saved.original.transform, found->second.original.transform))
+          throw std::runtime_error("Static original TF differs from snapshot: " + key);
+      }
+      // Validate everything before changing active state.
+      active_tfs_.clear();
+      overridden_tfs_.clear();
+      for (const auto &[key, saved] : snapshot)
+      {
+        if (!saved.modified)
+          continue;
+        active_tfs_.push_back(saved.effective);
+        overridden_tfs_.push_back(key);
+      }
+      publishCachedTFs();
+      response->success = true;
+      response->message = "Complete TF tree loaded; saved overrides are now enabled.";
+      fillSnapshotResponse(snapshot, response);
+    }
+    catch (const std::exception &error)
+    {
+      response->success = false;
+      response->message = error.what();
+    }
   }
 
 } // namespace tf_visual_tools

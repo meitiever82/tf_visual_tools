@@ -45,6 +45,7 @@
 #include <rclcpp/rclcpp.hpp>
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <std_msgs/msg/bool.hpp>
+#include <tf_visual_tools/srv/snapshot.hpp>
 #include <tf2_ros/transform_listener.h>
 #include <tf2_ros/buffer.h>
 #include <rclcpp/executors/single_threaded_executor.hpp>
@@ -72,6 +73,9 @@ namespace tf_visual_tools
     void addIMarkerMenuPub(int menu_index, const std::string &menu_name);
     void publishIMarkerMenuSelection(int menu_index);
     void shutdown();
+    bool snapshot(const std::string &service, const std::string &path,
+                  tf_visual_tools::srv::Snapshot::Response &response);
+    bool calibrationProxyAvailable();
 
     std::vector<std::string> getTFNames();
 
@@ -95,6 +99,9 @@ namespace tf_visual_tools
     std::shared_ptr<tf2_ros::TransformListener> tf_listener_;
     rclcpp::executors::SingleThreadedExecutor executor_;
     std::thread spin_thread_;
+    rclcpp::Client<tf_visual_tools::srv::Snapshot>::SharedPtr save_snapshot_client_;
+    rclcpp::Client<tf_visual_tools::srv::Snapshot>::SharedPtr load_snapshot_client_;
+    bool calibration_mode_ = false;
 
   }; // end class TFRemoteReceiver
 

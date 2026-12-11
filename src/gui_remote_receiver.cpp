@@ -60,11 +60,16 @@ namespace tf_visual_tools
 
     RCLCPP_INFO(this->get_logger(), "Remote receiver initialized");
 
-    auto control_qos = rclcpp::QoS(1).transient_local();
-    create_tf_pub_ = this->create_publisher<geometry_msgs::msg::TransformStamped>("/rviz_tf_create", control_qos);
-    enable_tf_pub_ = this->create_publisher<geometry_msgs::msg::TransformStamped>("/rviz_tf_enable", control_qos);
-    remove_tf_pub_ = this->create_publisher<geometry_msgs::msg::TransformStamped>("/rviz_tf_remove", control_qos);
-    update_tf_pub_ = this->create_publisher<geometry_msgs::msg::TransformStamped>("/rviz_tf_update", control_qos);
+    save_snapshot_client_ = this->create_client<tf_visual_tools::srv::Snapshot>("/tf_visual_tools/save_snapshot");
+    load_snapshot_client_ = this->create_client<tf_visual_tools::srv::Snapshot>("/tf_visual_tools/load_snapshot");
+    auto control_qos = rclcpp::QoS(10).transient_local();
+    calibration_mode_ = save_snapshot_client_->wait_for_service(std::chrono::seconds(2)) &&
+                        load_snapshot_client_->wait_for_service(std::chrono::seconds(2));
+    const std::string prefix = calibration_mode_ ? "/rviz_tf_calibration_" : "/rviz_tf_";
+    create_tf_pub_ = this->create_publisher<geometry_msgs::msg::TransformStamped>(prefix + "create", control_qos);
+    enable_tf_pub_ = this->create_publisher<geometry_msgs::msg::TransformStamped>(prefix + "enable", control_qos);
+    remove_tf_pub_ = this->create_publisher<geometry_msgs::msg::TransformStamped>(prefix + "remove", control_qos);
+    update_tf_pub_ = this->create_publisher<geometry_msgs::msg::TransformStamped>(prefix + "update", control_qos);
   }
 
   TFRemoteReceiver::~TFRemoteReceiver()
@@ -77,6 +82,34 @@ namespace tf_visual_tools
     executor_.cancel();
     if (spin_thread_.joinable())
       spin_thread_.join();
+  }
+
+  bool TFRemoteReceiver::snapshot(const std::string &service, const std::string &path,
+                                  tf_visual_tools::srv::Snapshot::Response &response)
+  {
+    auto client = service == "save" ? save_snapshot_client_ : load_snapshot_client_;
+    if (!client->wait_for_service(std::chrono::seconds(2)))
+    {
+      response.message = "TF proxy is not running. Start the isolated proxy first.";
+      return false;
+    }
+    auto request = std::make_shared<tf_visual_tools::srv::Snapshot::Request>();
+    request->path = path;
+    auto future = client->async_send_request(request);
+    if (future.wait_for(std::chrono::seconds(5)) != std::future_status::ready)
+    {
+      client->prune_pending_requests();
+      response.message = "TF proxy snapshot request timed out.";
+      return false;
+    }
+    response = *future.get();
+    return response.success;
+  }
+
+  bool TFRemoteReceiver::calibrationProxyAvailable()
+  {
+    return calibration_mode_ && save_snapshot_client_->service_is_ready() &&
+           load_snapshot_client_->service_is_ready();
   }
 
   void TFRemoteReceiver::createTF(const geometry_msgs::msg::TransformStamped &create_tf_msg)

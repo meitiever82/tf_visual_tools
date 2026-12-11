@@ -46,8 +46,11 @@
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <tf2_ros/transform_broadcaster.h>
 #include <tf2/transform_datatypes.h>
+#include <tf2/LinearMath/Quaternion.h>
 #include <tf2_ros/static_transform_broadcaster.h>
 #include <tf2_msgs/msg/tf_message.hpp>
+#include <tf_visual_tools/srv/snapshot.hpp>
+#include <tf_visual_tools/tf_snapshot.hpp>
 
 #include <vector>
 #include <map>
@@ -67,12 +70,21 @@ namespace tf_visual_tools
     bool isOverridden(const geometry_msgs::msg::TransformStamped &tf) const;
     void publishOverriddenTFs();
     void publishRestoredTF(const geometry_msgs::msg::TransformStamped &tf);
+    bool transformEqual(const geometry_msgs::msg::Transform &left,
+                        const geometry_msgs::msg::Transform &right) const;
+    void fillSnapshotResponse(const std::map<std::string, SnapshotEntry> &entries,
+                              tf_visual_tools::srv::Snapshot::Response::SharedPtr response);
 
   private:
     void removeTF(const geometry_msgs::msg::TransformStamped::SharedPtr remove_tf_msg);
     void createTF(const geometry_msgs::msg::TransformStamped::SharedPtr create_tf_msg);
     void enableTF(const geometry_msgs::msg::TransformStamped::SharedPtr enable_tf_msg);
     void updateTF(const geometry_msgs::msg::TransformStamped::SharedPtr update_tf_msg);
+    void saveSnapshot(const tf_visual_tools::srv::Snapshot::Request::SharedPtr request,
+                      tf_visual_tools::srv::Snapshot::Response::SharedPtr response);
+    void loadSnapshot(const tf_visual_tools::srv::Snapshot::Request::SharedPtr request,
+                      tf_visual_tools::srv::Snapshot::Response::SharedPtr response);
+    void publishCachedTFs();
 
     rclcpp::Subscription<geometry_msgs::msg::TransformStamped>::SharedPtr create_tf_sub_;
     rclcpp::Subscription<geometry_msgs::msg::TransformStamped>::SharedPtr enable_tf_sub_;
@@ -81,7 +93,7 @@ namespace tf_visual_tools
 
     std::vector<geometry_msgs::msg::TransformStamped> active_tfs_;
     bool manage_existing_tf_;
-    std::vector<std::string> managed_children_;
+    bool forwarding_enabled_;
     std::vector<std::string> overridden_tfs_;
     std::map<std::string, geometry_msgs::msg::TransformStamped> original_dynamic_tfs_;
     std::map<std::string, geometry_msgs::msg::TransformStamped> original_static_tfs_;
@@ -90,6 +102,9 @@ namespace tf_visual_tools
     rclcpp::Subscription<tf2_msgs::msg::TFMessage>::SharedPtr original_static_tf_sub_;
     rclcpp::Publisher<tf2_msgs::msg::TFMessage>::SharedPtr tf_pub_;
     rclcpp::Publisher<tf2_msgs::msg::TFMessage>::SharedPtr static_tf_pub_;
+    rclcpp::Service<tf_visual_tools::srv::Snapshot>::SharedPtr save_snapshot_service_;
+    rclcpp::Service<tf_visual_tools::srv::Snapshot>::SharedPtr load_snapshot_service_;
+    rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr forwarding_callback_handle_;
   };
 } // namespace tf_visual_tools
 

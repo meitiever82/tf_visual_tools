@@ -21,6 +21,15 @@ find_package(visualization_msgs REQUIRED)
 find_package(Eigen3 REQUIRED)
 find_package(tf2_geometry_msgs REQUIRED)
 find_package(tf2_msgs REQUIRED)
+find_package(std_srvs REQUIRED)
+find_package(rosidl_default_generators REQUIRED)
+find_package(ament_cmake_python REQUIRED)
+ament_get_python_install_dir(PYTHON_INSTALL_DIR)
+
+rosidl_generate_interfaces(${PROJECT_NAME}
+  srv/Snapshot.srv
+  DEPENDENCIES geometry_msgs
+)
 
 set(CMAKE_AUTOMOC ON)
 qt5_wrap_cpp(MOC_FILES
@@ -31,6 +40,7 @@ add_library(tf_visual_tools_gui
   src/tf_visual_tools_gui.cpp 
   src/gui_remote_receiver.cpp
   src/tf_manager.cpp
+  src/tf_snapshot.cpp
   ${MOC_FILES})
 
 target_include_directories(tf_visual_tools_gui PUBLIC
@@ -48,7 +58,9 @@ ament_target_dependencies(tf_visual_tools_gui
   rclcpp
   geometry_msgs
   std_msgs
+  std_srvs
 )
+rosidl_get_typesupport_target(tf_visual_tools_typesupport ${PROJECT_NAME} rosidl_typesupport_cpp)
 install(TARGETS tf_visual_tools_gui
         EXPORT export_tf_visual_tools
         ARCHIVE DESTINATION lib
@@ -69,6 +81,7 @@ target_link_libraries(tf_publisher_node tf_visual_tools_gui)
 add_executable(tf_import_probe src/tf_import_probe.cpp)
 ament_target_dependencies(tf_import_probe rclcpp tf2 tf2_geometry_msgs)
 target_link_libraries(tf_import_probe tf_visual_tools_gui)
+target_link_libraries(tf_visual_tools_gui ${tf_visual_tools_typesupport})
 install(TARGETS tf_publisher_node tf_import_probe
   DESTINATION lib/${PROJECT_NAME}
 )
@@ -85,6 +98,10 @@ install(DIRECTORY
 )
 install(PROGRAMS scripts/isolate_static_tf_publisher.sh
                  scripts/resolve_original_parameters.py
+                 scripts/publisher_command.py
+                 scripts/restart_publisher.py
+                 scripts/inspect_tf_publishers.py
+                 scripts/set_ros_parameter.py
                  scripts/verify_tf_restoration.py
                  scripts/save_lidar_calibration.py
         DESTINATION lib/${PROJECT_NAME})
@@ -100,10 +117,16 @@ if(BUILD_TESTING)
     PYTEST_DISABLE_PLUGIN_AUTOLOAD=1
     ROS_LOG_DIR=${CMAKE_CURRENT_BINARY_DIR}/ros_test_logs
   )
-  ament_add_pytest_test(test_calibration_proxy test/test_calibration_proxy.py
-    TIMEOUT 30
-    ENV ${test_environment} ROS_DOMAIN_ID=172
-  )
+  foreach(proxy_case IN ITEMS dynamic_override_latest_restore_and_timestamp
+                              legacy_topics_and_snapshot_mismatch_are_rejected
+                              static_is_not_periodically_republished
+                              static_update_restore_and_complete_snapshot)
+    ament_add_pytest_test(test_proxy_${proxy_case} test/test_calibration_proxy.py
+      TIMEOUT 40
+      ENV ${test_environment} ROS_DOMAIN_ID=172 PYTEST_ADDOPTS=-k${proxy_case}
+    )
+    set_tests_properties(test_proxy_${proxy_case} PROPERTIES RESOURCE_LOCK calibration_proxy_domain)
+  endforeach()
   ament_add_pytest_test(test_generic_tf test/test_generic_tf.py
     TIMEOUT 40
     ENV ${test_environment} ROS_DOMAIN_ID=173
@@ -113,6 +136,14 @@ if(BUILD_TESTING)
   )
   ament_add_pytest_test(test_verify_tf_restoration test/test_verify_tf_restoration.py
     ENV ${test_environment}
+  )
+  ament_add_pytest_test(test_takeover_restoration test/test_takeover_restoration.py
+    TIMEOUT 90
+    ENV ${test_environment} ROS_DOMAIN_ID=171 ROS_LOCALHOST_ONLY=1
+  )
+  ament_add_pytest_test(test_takeover_helpers test/test_takeover_helpers.py
+    TIMEOUT 30
+    ENV ${test_environment} ROS_DOMAIN_ID=173 ROS_LOCALHOST_ONLY=1
   )
   # the following line skips the linter which checks for copyrights
   # comment the line when a copyright and license is added to all source files
@@ -124,4 +155,4 @@ if(BUILD_TESTING)
   ament_lint_auto_find_test_dependencies()
 endif()
 
-ament_package()
+ament_package(CONFIG_EXTRAS cmake/python_path.cmake)
