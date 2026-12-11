@@ -1,3 +1,10 @@
+'''
+Author: Steve GUO
+Date: 2026-12-11 12:00:06
+LastEditors: Steve GUO
+LastEditTime: 2026-12-11 13:57:09
+Description: content
+'''
 #!/usr/bin/env python3
 """Publish the Airy system's static TF tree without a tool-specific proxy."""
 
@@ -5,7 +12,6 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
-
 
 def generate_launch_description():
     """Create map -> odom -> base_link -> imu_link -> rslidar."""
