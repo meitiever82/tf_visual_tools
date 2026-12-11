@@ -16,7 +16,7 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument(
             'rviz_file',
-            default_value=os.path.join(package_dir, 'launch', 'boonray.rviz'),
+            default_value=os.path.join(package_dir, 'launch', 'tf.rviz'),
         ),
         Node(
             package='rviz2', executable='rviz2',
