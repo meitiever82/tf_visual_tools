@@ -59,13 +59,18 @@ namespace tf_visual_tools
     new_manipulate_tab_ = new manipulateTFTab();
     tab_widget_->addTab(new_manipulate_tab_, tr("Manipulate"));
     new_create_tab_->manipulate_tab_ = new_manipulate_tab_;
+    // Calibration UI only imports and explicitly enables the three LiDARs.
+    new_create_tab_->setEnabled(false);
 
     new_save_load_tab_ = new saveLoadTFTab();
     tab_widget_->addTab(new_save_load_tab_, tr("Save / Load"));
     new_save_load_tab_->create_tab_ = new_create_tab_;
 
+    QScrollArea *scroll_area = new QScrollArea;
+    scroll_area->setWidgetResizable(true);
+    scroll_area->setWidget(tab_widget_);
     QVBoxLayout *main_layout = new QVBoxLayout;
-    main_layout->addWidget(tab_widget_);
+    main_layout->addWidget(scroll_area);
     setLayout(main_layout);
   }
 
@@ -181,6 +186,20 @@ namespace tf_visual_tools
     new_tf.id_ = id_++;
     new_tf.from_ = from_tf_name_;
     new_tf.to_ = to_tf_name_;
+    if (new_tf.from_.empty() || new_tf.to_.empty() || new_tf.from_ == new_tf.to_)
+    {
+      QMessageBox::warning(this, tr("Invalid TF"), tr("Parent and child frames must be non-empty and different."));
+      return;
+    }
+    for (const auto &tf : active_tf_list_)
+    {
+      if (tf.from_ == new_tf.from_ && tf.to_ == new_tf.to_)
+      {
+        QMessageBox::warning(this, tr("Duplicate TF"), tr("This parent/child pair is already managed."));
+        return;
+      }
+    }
+    new_tf.publishing_enabled_ = false;
     for (std::size_t i = 0; i < 6; i++)
     {
       new_tf.values_[i] = 0.0;
@@ -204,9 +223,6 @@ namespace tf_visual_tools
     {
       active_tfs_->addItem(active_tf_list_[i].name_);
     }
-
-    // publish new tf
-    remote_receiver_->createTF(new_tf.getTFMsg());
 
     updateFromList();
   }
@@ -379,7 +395,8 @@ namespace tf_visual_tools
       {
         manipulateTFTab::updateTFValues(i, feedback->pose);
         manipulate_tab_->updateTFList();
-        remote_receiver_->updateTF(active_tf_list_[i].getTFMsg());
+        if (active_tf_list_[i].publishing_enabled_)
+          remote_receiver_->updateTF(active_tf_list_[i].getTFMsg());
         break;
       }
     }
@@ -418,7 +435,7 @@ namespace tf_visual_tools
     msg.transform.translation.z = values_[2];
 
     tf2::Quaternion q;
-    double deg_to_rad = 3.14159265 / 180.0;
+    constexpr double deg_to_rad = M_PI / 180.0;
     q.setRPY(values_[3] * deg_to_rad, values_[4] * deg_to_rad, values_[5] * deg_to_rad);
 
     msg.transform.rotation.x = q.x();
@@ -487,18 +504,43 @@ namespace tf_visual_tools
     QLabel *tf_label = new QLabel(tr("tf:"));
     active_tfs_ = new QComboBox;
     active_tfs_->addItem(tr("Select TF"));
-    connect(active_tfs_, SIGNAL(activated(int)), this, SLOT(setQLineValues(int)));
+    connect(active_tfs_, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &manipulateTFTab::setQLineValues);
+
+    import_parent_ = new QComboBox;
+    import_parent_->setEditable(true);
+    import_parent_->lineEdit()->setText("base_link");
+    import_child_ = new QLineEdit;
+    import_child_->setPlaceholderText("child frame");
+    import_btn_ = new QPushButton(tr("Import direct TF (read only)"));
+    connect(import_btn_, &QPushButton::clicked, this, &manipulateTFTab::importExistingTF);
+
+    QGroupBox *import_section = new QGroupBox(tr("Existing TF calibration"));
+    QHBoxLayout *import_row = new QHBoxLayout;
+    import_row->addWidget(new QLabel(tr("Parent:")));
+    import_row->addWidget(import_parent_);
+    import_row->addWidget(new QLabel(tr("Child:")));
+    import_row->addWidget(import_child_);
+    import_row->addWidget(import_btn_);
+    QHBoxLayout *load_row = new QHBoxLayout;
+    QLabel *warning = new QLabel(tr("Import a direct parent/child edge. Values stay local until publishing is enabled."));
+    warning->setWordWrap(true);
+    load_row->addWidget(warning);
+    QVBoxLayout *import_layout = new QVBoxLayout;
+    import_layout->addLayout(import_row);
+    import_layout->addLayout(load_row);
+    import_section->setLayout(import_layout);
 
     QLabel *xyz_delta_label = new QLabel(QChar(0x0394) + tr("xyz (m):")); // 0x0394 = delta symbol
     xyz_delta_box_ = new QLineEdit;
-    xyz_delta_box_->setText("0.1");
-    xyz_delta_ = 0.1;
+    xyz_delta_box_->setText("0.005");
+    xyz_delta_ = 0.005;
     connect(xyz_delta_box_, SIGNAL(textChanged(const QString &)), this, SLOT(setXYZDelta(const QString &)));
 
     QLabel *rpy_delta_label = new QLabel(QChar(0x0394) + tr("rpy (deg):"));
     rpy_delta_box_ = new QLineEdit;
-    rpy_delta_box_->setText("5.0");
-    rpy_delta_ = 5.0;
+    rpy_delta_box_->setText("0.1");
+    rpy_delta_ = 0.1;
     connect(rpy_delta_box_, SIGNAL(textChanged(const QString &)), this, SLOT(setRPYDelta(const QString &)));
 
     QGroupBox *tf_ctrl_section = new QGroupBox(tr("Manipulate TF"));
@@ -541,7 +583,10 @@ namespace tf_visual_tools
       value->setText("0.0");
       value->setProperty("dof", (int)i);
       dof_qline_edits_.push_back(value);
-      connect(dof_qline_edits_[i], SIGNAL(textEdited(const QString &)), this, SLOT(editTFTextValue(const QString &)));
+      value->setValidator(new QDoubleValidator(value));
+      // Do not turn intermediate text such as '-' or an empty field into 0.
+      connect(dof_qline_edits_[i], &QLineEdit::editingFinished,
+              this, &manipulateTFTab::editTFTextValue);
 
       QPushButton *plus = new QPushButton;
       plus->setText("+");
@@ -577,8 +622,121 @@ namespace tf_visual_tools
     main_layout->addWidget(tf_ctrl_section);
     main_layout->addLayout(controls);
     setLayout(main_layout);
+    enable_publishing_btn_ = new QPushButton(tr("Enable publishing (vehicle stationary)"));
+    enable_publishing_btn_->setCheckable(true);
+    enable_publishing_btn_->setStyleSheet("QPushButton:checked { background-color: #a33; color: white; }");
+    connect(enable_publishing_btn_, &QPushButton::toggled, this, &manipulateTFTab::setPublishingEnabled);
+    publishing_status_ = new QLabel(tr("Read only: values are local until Enable publishing is checked."));
+    publishing_status_->setWordWrap(true);
+    main_layout->insertWidget(0, import_section);
+    main_layout->addWidget(enable_publishing_btn_);
+    main_layout->addWidget(publishing_status_);
+    main_layout->addStretch();
 
     remote_receiver_ = &TFRemoteReceiver::getInstance();
+  }
+
+  void manipulateTFTab::importExistingTF()
+  {
+    const std::string parent = import_parent_->currentText().trimmed().toStdString();
+    const std::string child = import_child_->text().trimmed().toStdString();
+    if (parent.empty() || child.empty() || parent == child)
+    {
+      QMessageBox::warning(this, tr("Invalid TF"), tr("Parent and child frames must be non-empty and different."));
+      return;
+    }
+    geometry_msgs::msg::TransformStamped transform;
+    std::string error;
+    if (!remote_receiver_->lookupTransform(parent, child, transform, error))
+    {
+      QMessageBox::warning(this, tr("TF not available"), QString::fromStdString(error));
+      return;
+    }
+    if (transform.header.frame_id != parent || transform.child_frame_id != child)
+    {
+      QMessageBox::warning(this, tr("Indirect TF"),
+          tr("This is a composed transform. Enter its actual direct parent and child frames."));
+      return;
+    }
+    if (std::abs(tf2::Quaternion(transform.transform.rotation.x, transform.transform.rotation.y,
+                                 transform.transform.rotation.z, transform.transform.rotation.w).length2() - 1.0) > 1e-3)
+    {
+      QMessageBox::warning(this, tr("Invalid TF"), tr("The transform contains a non-unit rotation quaternion."));
+      return;
+    }
+    for (const auto &tf : active_tf_list_)
+    {
+      if (tf.from_ == parent && tf.to_ == child)
+      {
+        QMessageBox::information(this, tr("Already imported"), tr("This TF is already in the Manipulate list."));
+        return;
+      }
+    }
+
+    tf_data tf;
+    tf.id_ = active_tf_list_.size();
+    tf.from_ = parent;
+    tf.to_ = child;
+    tf.imarker_ = false;
+    tf.imported_ = true;
+    tf.publishing_enabled_ = false;
+    tf.values_[0] = transform.transform.translation.x;
+    tf.values_[1] = transform.transform.translation.y;
+    tf.values_[2] = transform.transform.translation.z;
+    tf2::Quaternion q;
+    tf2::fromMsg(transform.transform.rotation, q);
+    tf2::Matrix3x3(q).getRPY(tf.values_[3], tf.values_[4], tf.values_[5]);
+    for (int i = 3; i < 6; ++i)
+      tf.values_[i] *= 180.0 / M_PI;
+    tf.name_ = QString::fromStdString(parent + " -> " + child);
+    active_tf_list_.push_back(tf);
+    updateTFList();
+    active_tfs_->setCurrentIndex(active_tfs_->count() - 1);
+    setQLineValues(active_tfs_->currentIndex());
+  }
+
+  void manipulateTFTab::setPublishingEnabled(bool enabled)
+  {
+    const int index = active_tfs_->currentIndex();
+    if (index < 0 || index >= static_cast<int>(active_tf_list_.size()))
+    {
+      enable_publishing_btn_->setChecked(false);
+      return;
+    }
+    if (enabled)
+    {
+      const auto answer = QMessageBox::warning(this, tr("Confirm TF publishing"),
+          tr("Only continue when the vehicle is stationary and the original publisher has been isolated.\n\n"
+             "Publishing the same parent/child from two nodes causes conflicting TF updates. Continue?"),
+          QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+      if (answer != QMessageBox::Yes)
+      {
+        enable_publishing_btn_->setChecked(false);
+        return;
+      }
+    }
+    auto &tf = active_tf_list_[index];
+    tf.publishing_enabled_ = enabled;
+    if (enabled)
+      remote_receiver_->enableTF(tf.getTFMsg());
+    else
+      remote_receiver_->removeTF(tf.getTFMsg());
+    refreshPublishingControls();
+  }
+
+  void manipulateTFTab::refreshPublishingControls()
+  {
+    const int index = active_tfs_->currentIndex();
+    const bool valid = index >= 0 && index < static_cast<int>(active_tf_list_.size());
+    enable_publishing_btn_->setEnabled(valid);
+    const bool enabled = valid && active_tf_list_[index].publishing_enabled_;
+    QSignalBlocker blocker(enable_publishing_btn_);
+    enable_publishing_btn_->setChecked(enabled);
+    if (valid && active_tf_list_[index].imported_ && !enabled)
+      publishing_status_->setText(tr("Read only: original TF is forwarded unchanged (when proxy is active). Values are local."));
+    else
+      publishing_status_->setText(enabled ? tr("WARNING: publishing this TF. Do not run a competing publisher.") :
+                                          tr("Read only: values are local until Enable publishing is checked."));
   }
 
   void manipulateTFTab::updateTFList()
@@ -592,30 +750,36 @@ namespace tf_visual_tools
     setQLineValues(active_tfs_->currentIndex());
   }
 
-  void manipulateTFTab::setQLineValues(int item_id)
+  void manipulateTFTab::setQLineValues(int)
   {
-    double precision;
     for (std::size_t i = 0; i < active_tf_list_.size(); i++)
     {
       if (active_tf_list_[i].name_ == active_tfs_->currentText())
       {
         for (std::size_t j = 0; j < 6; j++)
         {
-          j > 2 ? precision = 100.0 : precision = 10000.0;
           double value = active_tf_list_[i].values_[j];
-          value = round(value * precision) / precision;
-          dof_qline_edits_[j]->setText(QString::number(value));
+          dof_qline_edits_[j]->setText(QString::number(value, 'f', j > 2 ? 6 : 9));
         }
         break;
       }
     }
+    refreshPublishingControls();
   }
 
-  void manipulateTFTab::editTFTextValue(QString text)
+  void manipulateTFTab::editTFTextValue()
   {
-    double value = text.toDouble();
-    int dof = (sender()->property("dof")).toInt();
-
+    auto *edit = qobject_cast<QLineEdit *>(sender());
+    if (!edit)
+      return;
+    bool valid = false;
+    const double value = edit->text().toDouble(&valid);
+    if (!valid)
+    {
+      setQLineValues(active_tfs_->currentIndex());
+      return;
+    }
+    const int dof = edit->property("dof").toInt();
     updateTFValues(dof, value);
   }
 
@@ -649,18 +813,16 @@ namespace tf_visual_tools
 
     double rad_to_deg = 180.0 / M_PI; // Use M_PI constant
 
-    // Convert quaternion to Euler angles using tf2
+    // Use the same tf2 convention as import, editing and export.
     tf2::Quaternion q;
     tf2::fromMsg(pose.orientation, q); // Convert to tf2::Quaternion
-
-    // Convert to rotation matrix (Eigen style)
-    Eigen::Quaterniond eigen_quaternion(q.w(), q.x(), q.y(), q.z());
-    Eigen::Vector3d euler_angles = eigen_quaternion.toRotationMatrix().eulerAngles(2, 1, 0); // ZYX convention
+    double roll, pitch, yaw;
+    tf2::Matrix3x3(q).getRPY(roll, pitch, yaw);
 
     // Update Euler angles (in degrees)
-    active_tf_list_[idx].values_[3] = euler_angles[0] * rad_to_deg;
-    active_tf_list_[idx].values_[4] = euler_angles[1] * rad_to_deg;
-    active_tf_list_[idx].values_[5] = euler_angles[2] * rad_to_deg;
+    active_tf_list_[idx].values_[3] = roll * rad_to_deg;
+    active_tf_list_[idx].values_[4] = pitch * rad_to_deg;
+    active_tf_list_[idx].values_[5] = yaw * rad_to_deg;
   }
 
   void manipulateTFTab::updateTFValues(int dof, double value)
@@ -695,7 +857,8 @@ namespace tf_visual_tools
           imarker_server_->applyChanges();
         }
 
-        remote_receiver_->updateTF(tf_msg);
+        if (active_tf_list_[i].publishing_enabled_)
+          remote_receiver_->updateTF(tf_msg);
         break;
       }
     }
@@ -871,13 +1034,13 @@ namespace tf_visual_tools
     int has_menu;
     char from[256];
     char to[256];
-    float x, y, z, roll, pitch, yaw;
+    double x, y, z, roll, pitch, yaw;
 
     if (in_file.is_open())
     {
       while (std::getline(in_file, line))
       {
-        result = sscanf(line.c_str(), "%d %s %s %d %d %f %f %f %f %f %f",
+        result = sscanf(line.c_str(), "%d %255s %255s %d %d %lf %lf %lf %lf %lf %lf",
                         &id, from, to, &imarker, &has_menu, &x, &y, &z, &roll, &pitch, &yaw);
 
         if (result == 11)
@@ -890,6 +1053,8 @@ namespace tf_visual_tools
           std::string child_frame_id(to);
           new_tf.to_ = child_frame_id;
           new_tf.imarker_ = imarker;
+          new_tf.publishing_enabled_ = false;
+          new_tf.imported_ = true;
           new_tf.values_[0] = x;
           new_tf.values_[1] = y;
           new_tf.values_[2] = z;
@@ -897,10 +1062,10 @@ namespace tf_visual_tools
           new_tf.values_[4] = pitch;
           new_tf.values_[5] = yaw;
 
-          bool create_menus = false;
           if (has_menu == 1 || has_menu == 0)
           {
-            create_menus = (has_menu == 1);
+            if (new_tf.imarker_)
+              create_tab_->createNewIMarker(new_tf, has_menu == 1);
           }
           else
           {
@@ -912,9 +1077,8 @@ namespace tf_visual_tools
           new_tf.name_ = QString::fromStdString(text);
 
           active_tf_list_.push_back(new_tf);
-          create_tab_->createNewIMarker(new_tf, has_menu);
+          create_tab_->updateFromList();
 
-          remote_receiver_->createTF(new_tf.getTFMsg());
         }
         else
         {
@@ -954,7 +1118,7 @@ namespace tf_visual_tools
     std::ofstream out_file;
     out_file.open(full_save_path_);
 
-    std::string header = "#ID FRAME_ID CHILD_FRAME_ID X Y Z ROLL PITCH YAW\n# (comment line)\n# space delimeter";
+    std::string header = "#ID FRAME_ID CHILD_FRAME_ID IMARKER HAS_MENU X Y Z ROLL PITCH YAW\n# Angles in degrees; translations in metres.";
 
     if (out_file.is_open())
     {
@@ -964,7 +1128,8 @@ namespace tf_visual_tools
         out_file << active_tf_list_[i].id_ << " ";
         out_file << active_tf_list_[i].from_ << " ";
         out_file << active_tf_list_[i].to_ << " ";
-        out_file << active_tf_list_[i].imarker_;
+        out_file << std::setprecision(17);
+        out_file << active_tf_list_[i].imarker_ << " 0";
         for (std::size_t j = 0; j < 6; j++)
         {
           out_file << " " << active_tf_list_[i].values_[j];
@@ -980,6 +1145,11 @@ namespace tf_visual_tools
   }
 
   TFVisualTools::~TFVisualTools() = default;
+
+  void TFVisualTools::shutdown()
+  {
+    TFRemoteReceiver::getInstance().shutdown();
+  }
 } // namespace tf_visual_tools
 
 #include <pluginlib/class_list_macros.hpp>

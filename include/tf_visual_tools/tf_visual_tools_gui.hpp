@@ -74,6 +74,9 @@
 #include <QObject>
 #include <QWidget>
 #include <QKeyEvent>
+#include <QMessageBox>
+#include <QDoubleSpinBox>
+#include <QScrollArea>
 #include <stdio.h>
 #include <fstream>
 #include <boost/algorithm/string/trim.hpp>
@@ -90,6 +93,8 @@ namespace tf_visual_tools
     bool imarker_;
     QString name_;
     double values_[6];
+    bool publishing_enabled_ = false;
+    bool imported_ = false;
 
     geometry_msgs::msg::TransformStamped getTFMsg();
   };
@@ -104,13 +109,16 @@ namespace tf_visual_tools
     explicit manipulateTFTab(QWidget *parent = 0);
     void updateTFList();
     static void updateTFValues(int list_index, geometry_msgs::msg::Pose pose);
+    void setPublishingEnabled(bool enabled);
 
   protected Q_SLOTS:
     void setQLineValues(int item_id);
-    void editTFTextValue(QString text);
+    void editTFTextValue();
 
     void incrementDOF();
     void incrementDOF(int dof, double sign);
+    void importExistingTF();
+    void refreshPublishingControls();
 
     void setXYZDelta(QString text);
     void setXYZDelta(double xyz_delta);
@@ -132,6 +140,11 @@ namespace tf_visual_tools
     QComboBox *active_tfs_;
     QLineEdit *xyz_delta_box_;
     QLineEdit *rpy_delta_box_;
+    QComboBox *import_parent_;
+    QLineEdit *import_child_;
+    QPushButton *import_btn_;
+    QPushButton *enable_publishing_btn_;
+    QLabel *publishing_status_;
 
     std::vector<QLineEdit *> dof_qline_edits_;
 
@@ -216,6 +229,7 @@ namespace tf_visual_tools
     explicit TFVisualTools(QWidget *parent = 0);
     ~TFVisualTools() override;
     void onInitialize() override;
+    void shutdown();
   protected Q_SLOTS:
     void updateTabData(int);
 
