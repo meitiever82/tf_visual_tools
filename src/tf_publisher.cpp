@@ -42,7 +42,7 @@
 #include <rclcpp/rclcpp.hpp>
 #include <tf_visual_tools/tf_manager.hpp>
 
-int main(int argc, char **argv)
+int main(int argc, char ** argv)
 {
   rclcpp::init(argc, argv);
   RCLCPP_INFO(rclcpp::get_logger("tf_publisher"), "Starting keyboard control");
@@ -52,11 +52,10 @@ int main(int argc, char **argv)
   spinner->add_node(tf_pub);
 
   std::thread spinner_thread([&spinner]()
-                             { spinner->spin(); });
+    {spinner->spin();});
 
   rclcpp::Rate rate(50.0); // match the vehicle's existing lidar TF publisher
-  while (rclcpp::ok())
-  {
+  while (rclcpp::ok()) {
     tf_pub->publishTFs();
     rate.sleep();
   }

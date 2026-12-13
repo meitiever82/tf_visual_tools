@@ -86,164 +86,166 @@
 
 namespace tf_visual_tools
 {
-  struct tf_data
-  {
-    std::size_t id_;
-    std::string from_;
-    std::string to_;
-    bool imarker_;
-    QString name_;
-    double values_[6];
-    bool publishing_enabled_ = false;
-    bool imported_ = false;
+struct tf_data
+{
+  std::size_t id_;
+  std::string from_;
+  std::string to_;
+  bool imarker_;
+  QString name_;
+  double values_[6];
+  bool publishing_enabled_ = false;
+  bool imported_ = false;
 
-    geometry_msgs::msg::TransformStamped getTFMsg();
-  };
-  /**
+  geometry_msgs::msg::TransformStamped getTFMsg();
+};
+/**
    * Tab for manipulating TFs
    */
-  class manipulateTFTab : public QWidget
-  {
-    Q_OBJECT
+class manipulateTFTab : public QWidget
+{
+  Q_OBJECT
 
-  public:
-    explicit manipulateTFTab(QWidget *parent = 0);
-    void updateTFList();
-    static void updateTFValues(int list_index, geometry_msgs::msg::Pose pose);
-    void setPublishingEnabled(bool enabled);
+public:
+  explicit manipulateTFTab(QWidget * parent = 0);
+  void updateTFList();
+  static void updateTFValues(int list_index, geometry_msgs::msg::Pose pose);
+  void setPublishingEnabled(bool enabled);
 
-  protected Q_SLOTS:
-    void setQLineValues(int item_id);
-    void editTFTextValue();
+protected Q_SLOTS:
+  void setQLineValues(int item_id);
+  void editTFTextValue();
 
-    void incrementDOF();
-    void incrementDOF(int dof, double sign);
-    void importExistingTF();
-    void refreshPublishingControls();
+  void incrementDOF();
+  void incrementDOF(int dof, double sign);
+  void importExistingTF();
+  void refreshPublishingControls();
 
-    void setXYZDelta(QString text);
-    void setXYZDelta(double xyz_delta);
+  void setXYZDelta(QString text);
+  void setXYZDelta(double xyz_delta);
 
-    void setRPYDelta(QString text);
-    void setRPYDelta(double rpy_delta);
+  void setRPYDelta(QString text);
+  void setRPYDelta(double rpy_delta);
 
-    void keyPressEvent(QKeyEvent *);
+  void keyPressEvent(QKeyEvent *);
 
-  private:
-    void updateTFValues(int dof, double value);
+private:
+  void updateTFValues(int dof, double value);
 
-    static constexpr double MAX_XYZ_DELTA = 100.0;
-    static constexpr double MAX_RPY_DELTA = 360.0;
+  static constexpr double MAX_XYZ_DELTA = 100.0;
+  static constexpr double MAX_RPY_DELTA = 360.0;
 
-    double xyz_delta_;
-    double rpy_delta_;
+  double xyz_delta_;
+  double rpy_delta_;
 
-    QComboBox *active_tfs_;
-    QLineEdit *xyz_delta_box_;
-    QLineEdit *rpy_delta_box_;
-    QComboBox *import_parent_;
-    QLineEdit *import_child_;
-    QPushButton *import_btn_;
-    QPushButton *enable_publishing_btn_;
-    QLabel *publishing_status_;
+  QComboBox * active_tfs_;
+  QLineEdit * xyz_delta_box_;
+  QLineEdit * rpy_delta_box_;
+  QComboBox * import_parent_;
+  QLineEdit * import_child_;
+  QPushButton * import_btn_;
+  QPushButton * enable_publishing_btn_;
+  QLabel * publishing_status_;
 
-    std::vector<QLineEdit *> dof_qline_edits_;
+  std::vector<QLineEdit *> dof_qline_edits_;
 
-    TFRemoteReceiver *remote_receiver_;
-  };
-  /**
+  TFRemoteReceiver * remote_receiver_;
+};
+/**
    * Tab for creating & deleting TFs
    */
-  class createTFTab : public QWidget
-  {
-    Q_OBJECT
+class createTFTab : public QWidget
+{
+  Q_OBJECT
 
-  public:
-    explicit createTFTab(QWidget *parent = 0);
-    void updateFromList();
-    manipulateTFTab *manipulate_tab_;
-    void createNewIMarker(tf_data new_tf, bool has_menu);
+public:
+  explicit createTFTab(QWidget * parent = 0);
+  void updateFromList();
+  manipulateTFTab * manipulate_tab_;
+  void createNewIMarker(tf_data new_tf, bool has_menu);
 
-  protected Q_SLOTS:
-    void createNewTF();
-    void removeTF();
+protected Q_SLOTS:
+  void createNewTF();
+  void removeTF();
 
-    void fromTextChanged(QString text);
-    void toTextChanged(QString text);
+  void fromTextChanged(QString text);
+  void toTextChanged(QString text);
 
-  private:
-    void processIMarkerFeedback(
-        const std::shared_ptr<const visualization_msgs::msg::InteractiveMarkerFeedback> &feedback);
+private:
+  void processIMarkerFeedback(
+    const std::shared_ptr<const visualization_msgs::msg::InteractiveMarkerFeedback> & feedback);
 
-    bool menu_handler_set_;
+  bool menu_handler_set_;
 
-    std::string from_tf_name_;
-    std::string to_tf_name_;
+  std::string from_tf_name_;
+  std::string to_tf_name_;
 
-    std::size_t id_;
+  std::size_t id_;
 
-    QComboBox *from_;
-    QLineEdit *to_;
+  QComboBox * from_;
+  QLineEdit * to_;
 
-    QCheckBox *add_imarker_;
-    QCheckBox *add_imarker_menu_;
+  QCheckBox * add_imarker_;
+  QCheckBox * add_imarker_menu_;
 
-    QPushButton *create_tf_btn_;
-    QPushButton *remove_tf_btn_;
+  QPushButton * create_tf_btn_;
+  QPushButton * remove_tf_btn_;
 
-    QComboBox *active_tfs_;
+  QComboBox * active_tfs_;
 
-    TFRemoteReceiver *remote_receiver_;
-  };
-  /**
+  TFRemoteReceiver * remote_receiver_;
+};
+/**
    * Tab for saving and loading TFs
    */
-  class saveLoadTFTab : public QWidget
-  {
-    Q_OBJECT
+class saveLoadTFTab : public QWidget
+{
+  Q_OBJECT
 
-  public:
-    explicit saveLoadTFTab(QWidget *parent = 0);
-    createTFTab *create_tab_;
+public:
+  explicit saveLoadTFTab(QWidget * parent = 0);
+  createTFTab * create_tab_;
 
-  protected Q_SLOTS:
-    void load();
-    void save();
+protected Q_SLOTS:
+  void load();
+  void save();
 
-  private:
-    QPushButton *load_btn_;
-    QPushButton *save_btn_;
+private:
+  QPushButton * load_btn_;
+  QPushButton * save_btn_;
 
-    std::string full_save_path_;
-    std::string full_load_path_;
+  std::string full_save_path_;
+  std::string full_load_path_;
 
-    TFRemoteReceiver *remote_receiver_;
-  };
-  /**
+  TFRemoteReceiver * remote_receiver_;
+};
+/**
    * Main class
    */
-  class TFVisualTools
-      : public rviz_common::Panel
-  {
-    Q_OBJECT
-  public:
-    explicit TFVisualTools(QWidget *parent = 0);
-    ~TFVisualTools() override;
-    void onInitialize() override;
-    void shutdown();
-  protected Q_SLOTS:
-    void updateTabData(int);
+class TFVisualTools
+  : public rviz_common::Panel
+{
+  Q_OBJECT
 
-  protected:
-    std::shared_ptr<rviz_common::ros_integration::RosNodeAbstractionIface> node_ptr_;
+public:
+  explicit TFVisualTools(QWidget * parent = 0);
+  ~TFVisualTools() override;
+  void onInitialize() override;
+  void shutdown();
 
-  private:
-    QTabWidget *tab_widget_;
+protected Q_SLOTS:
+  void updateTabData(int);
 
-    createTFTab *new_create_tab_;
-    manipulateTFTab *new_manipulate_tab_;
-    saveLoadTFTab *new_save_load_tab_;
-  };
+protected:
+  std::shared_ptr<rviz_common::ros_integration::RosNodeAbstractionIface> node_ptr_;
+
+private:
+  QTabWidget * tab_widget_;
+
+  createTFTab * new_create_tab_;
+  manipulateTFTab * new_manipulate_tab_;
+  saveLoadTFTab * new_save_load_tab_;
+};
 } // namespace tf_visual_tools
 
 #endif // TF_KEYBOARD_CAL_GUI_H

@@ -5,17 +5,15 @@
 #include <tf2/LinearMath/Matrix3x3.h>
 #include <tf_visual_tools/gui_remote_receiver.hpp>
 
-int main(int argc, char **argv)
+int main(int argc, char ** argv)
 {
   rclcpp::init(argc, argv);
-  auto &receiver = tf_visual_tools::TFRemoteReceiver::getInstance();
+  auto & receiver = tf_visual_tools::TFRemoteReceiver::getInstance();
   bool ok = true;
-  for (const std::string &child : {"top_lidar_frame", "left_lidar_frame", "right_lidar_frame"})
-  {
+  for (const std::string & child : {"top_lidar_frame", "left_lidar_frame", "right_lidar_frame"}) {
     geometry_msgs::msg::TransformStamped tf;
     std::string error;
-    if (!receiver.lookupTransform("base_link", child, tf, error))
-    {
+    if (!receiver.lookupTransform("base_link", child, tf, error)) {
       std::cerr << child << ": " << error << std::endl;
       ok = false;
       continue;

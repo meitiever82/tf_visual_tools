@@ -18,11 +18,12 @@ struct SnapshotEntry
   bool modified = false;
 };
 
-std::string tfKey(const geometry_msgs::msg::TransformStamped &tf);
-bool validTransform(const geometry_msgs::msg::TransformStamped &tf);
-std::string writeSnapshot(const std::string &path,
-                          const std::map<std::string, SnapshotEntry> &entries);
-std::map<std::string, SnapshotEntry> readSnapshot(const std::string &path);
+std::string tfKey(const geometry_msgs::msg::TransformStamped & tf);
+bool validTransform(const geometry_msgs::msg::TransformStamped & tf);
+std::string writeSnapshot(
+  const std::string & path,
+  const std::map<std::string, SnapshotEntry> & entries);
+std::map<std::string, SnapshotEntry> readSnapshot(const std::string & path);
 }  // namespace tf_visual_tools
 
 #endif  // TF_VISUAL_TOOLS_TF_SNAPSHOT_HPP_

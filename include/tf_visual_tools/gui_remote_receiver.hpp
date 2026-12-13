@@ -56,54 +56,56 @@
 namespace tf_visual_tools
 {
 
-  class TFRemoteReceiver : public rclcpp::Node
+class TFRemoteReceiver : public rclcpp::Node
+{
+public:
+  // singleton
+  static TFRemoteReceiver & getInstance()
   {
-  public:
-    // singleton
-    static TFRemoteReceiver &getInstance()
-    {
-      static TFRemoteReceiver instance;
-      return instance;
-    }
+    static TFRemoteReceiver instance;
+    return instance;
+  }
 
-    void createTF(const geometry_msgs::msg::TransformStamped &create_tf_msg);
-    void enableTF(const geometry_msgs::msg::TransformStamped &enable_tf_msg);
-    void removeTF(const geometry_msgs::msg::TransformStamped &remove_tf_msg);
-    void updateTF(const geometry_msgs::msg::TransformStamped &update_tf_msg);
-    void addIMarkerMenuPub(int menu_index, const std::string &menu_name);
-    void publishIMarkerMenuSelection(int menu_index);
-    void shutdown();
-    bool snapshot(const std::string &service, const std::string &path,
-                  tf_visual_tools::srv::Snapshot::Response &response);
-    bool calibrationProxyAvailable();
+  void createTF(const geometry_msgs::msg::TransformStamped & create_tf_msg);
+  void enableTF(const geometry_msgs::msg::TransformStamped & enable_tf_msg);
+  void removeTF(const geometry_msgs::msg::TransformStamped & remove_tf_msg);
+  void updateTF(const geometry_msgs::msg::TransformStamped & update_tf_msg);
+  void addIMarkerMenuPub(int menu_index, const std::string & menu_name);
+  void publishIMarkerMenuSelection(int menu_index);
+  void shutdown();
+  bool snapshot(
+    const std::string & service, const std::string & path,
+    tf_visual_tools::srv::Snapshot::Response & response);
+  bool calibrationProxyAvailable();
 
-    std::vector<std::string> getTFNames();
+  std::vector<std::string> getTFNames();
 
-    bool lookupTransform(const std::string &parent, const std::string &child,
-                         geometry_msgs::msg::TransformStamped &transform,
-                         std::string &error);
+  bool lookupTransform(
+    const std::string & parent, const std::string & child,
+    geometry_msgs::msg::TransformStamped & transform,
+    std::string & error);
 
-  private:
-    TFRemoteReceiver();
-    ~TFRemoteReceiver();
+private:
+  TFRemoteReceiver();
+  ~TFRemoteReceiver();
 
-    rclcpp::Publisher<geometry_msgs::msg::TransformStamped>::SharedPtr create_tf_pub_;
-    rclcpp::Publisher<geometry_msgs::msg::TransformStamped>::SharedPtr enable_tf_pub_;
-    rclcpp::Publisher<geometry_msgs::msg::TransformStamped>::SharedPtr remove_tf_pub_;
-    rclcpp::Publisher<geometry_msgs::msg::TransformStamped>::SharedPtr update_tf_pub_;
+  rclcpp::Publisher<geometry_msgs::msg::TransformStamped>::SharedPtr create_tf_pub_;
+  rclcpp::Publisher<geometry_msgs::msg::TransformStamped>::SharedPtr enable_tf_pub_;
+  rclcpp::Publisher<geometry_msgs::msg::TransformStamped>::SharedPtr remove_tf_pub_;
+  rclcpp::Publisher<geometry_msgs::msg::TransformStamped>::SharedPtr update_tf_pub_;
 
-    std::vector<std::string> tf_names_;
-    std::vector<std::pair<int, rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr>> menu_pubs_;
+  std::vector<std::string> tf_names_;
+  std::vector<std::pair<int, rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr>> menu_pubs_;
 
-    std::shared_ptr<tf2_ros::Buffer> tf_buffer_;
-    std::shared_ptr<tf2_ros::TransformListener> tf_listener_;
-    rclcpp::executors::SingleThreadedExecutor executor_;
-    std::thread spin_thread_;
-    rclcpp::Client<tf_visual_tools::srv::Snapshot>::SharedPtr save_snapshot_client_;
-    rclcpp::Client<tf_visual_tools::srv::Snapshot>::SharedPtr load_snapshot_client_;
-    bool calibration_mode_ = false;
+  std::shared_ptr<tf2_ros::Buffer> tf_buffer_;
+  std::shared_ptr<tf2_ros::TransformListener> tf_listener_;
+  rclcpp::executors::SingleThreadedExecutor executor_;
+  std::thread spin_thread_;
+  rclcpp::Client<tf_visual_tools::srv::Snapshot>::SharedPtr save_snapshot_client_;
+  rclcpp::Client<tf_visual_tools::srv::Snapshot>::SharedPtr load_snapshot_client_;
+  bool calibration_mode_ = false;
 
-  }; // end class TFRemoteReceiver
+};   // end class TFRemoteReceiver
 
 } // end namespace tf_visual_tools
 

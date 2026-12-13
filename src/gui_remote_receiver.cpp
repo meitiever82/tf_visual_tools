@@ -44,148 +44,156 @@
 namespace tf_visual_tools
 {
 
-  TFRemoteReceiver::TFRemoteReceiver()
-      : Node("tf_remote_receiver")
-  {
-    // Initialize tf2_ros::Buffer properly
-    tf_buffer_ = std::make_shared<tf2_ros::Buffer>(this->get_clock()); // Using the node's clock
+TFRemoteReceiver::TFRemoteReceiver()
+: Node("tf_remote_receiver")
+{
+  // Initialize tf2_ros::Buffer properly
+  tf_buffer_ = std::make_shared<tf2_ros::Buffer>(this->get_clock());   // Using the node's clock
 
-    // Create a TransformListener to listen to TF updates
-    tf_listener_ = std::make_unique<tf2_ros::TransformListener>(*tf_buffer_);
+  // Create a TransformListener to listen to TF updates
+  tf_listener_ = std::make_unique<tf2_ros::TransformListener>(*tf_buffer_);
 
-    // The RViz Qt event loop does not spin this private node. Without an
-    // executor the listener cannot receive frames or serve parameter calls.
-    executor_.add_node(this->get_node_base_interface());
-    spin_thread_ = std::thread([this]() { executor_.spin(); });
+  // The RViz Qt event loop does not spin this private node. Without an
+  // executor the listener cannot receive frames or serve parameter calls.
+  executor_.add_node(this->get_node_base_interface());
+  spin_thread_ = std::thread([this]() {executor_.spin();});
 
-    RCLCPP_INFO(this->get_logger(), "Remote receiver initialized");
+  RCLCPP_INFO(this->get_logger(), "Remote receiver initialized");
 
-    save_snapshot_client_ = this->create_client<tf_visual_tools::srv::Snapshot>("/tf_visual_tools/save_snapshot");
-    load_snapshot_client_ = this->create_client<tf_visual_tools::srv::Snapshot>("/tf_visual_tools/load_snapshot");
-    auto control_qos = rclcpp::QoS(10).transient_local();
-    calibration_mode_ = save_snapshot_client_->wait_for_service(std::chrono::seconds(2)) &&
-                        load_snapshot_client_->wait_for_service(std::chrono::seconds(2));
-    const std::string prefix = calibration_mode_ ? "/rviz_tf_calibration_" : "/rviz_tf_";
-    create_tf_pub_ = this->create_publisher<geometry_msgs::msg::TransformStamped>(prefix + "create", control_qos);
-    enable_tf_pub_ = this->create_publisher<geometry_msgs::msg::TransformStamped>(prefix + "enable", control_qos);
-    remove_tf_pub_ = this->create_publisher<geometry_msgs::msg::TransformStamped>(prefix + "remove", control_qos);
-    update_tf_pub_ = this->create_publisher<geometry_msgs::msg::TransformStamped>(prefix + "update", control_qos);
+  save_snapshot_client_ = this->create_client<tf_visual_tools::srv::Snapshot>(
+    "/tf_visual_tools/save_snapshot");
+  load_snapshot_client_ = this->create_client<tf_visual_tools::srv::Snapshot>(
+    "/tf_visual_tools/load_snapshot");
+  auto control_qos = rclcpp::QoS(10).transient_local();
+  calibration_mode_ = save_snapshot_client_->wait_for_service(std::chrono::seconds(2)) &&
+    load_snapshot_client_->wait_for_service(std::chrono::seconds(2));
+  const std::string prefix = calibration_mode_ ? "/rviz_tf_calibration_" : "/rviz_tf_";
+  create_tf_pub_ = this->create_publisher<geometry_msgs::msg::TransformStamped>(
+    prefix + "create",
+    control_qos);
+  enable_tf_pub_ = this->create_publisher<geometry_msgs::msg::TransformStamped>(
+    prefix + "enable",
+    control_qos);
+  remove_tf_pub_ = this->create_publisher<geometry_msgs::msg::TransformStamped>(
+    prefix + "remove",
+    control_qos);
+  update_tf_pub_ = this->create_publisher<geometry_msgs::msg::TransformStamped>(
+    prefix + "update",
+    control_qos);
+}
+
+TFRemoteReceiver::~TFRemoteReceiver()
+{
+  shutdown();
+}
+
+void TFRemoteReceiver::shutdown()
+{
+  executor_.cancel();
+  if (spin_thread_.joinable()) {
+    spin_thread_.join();
   }
+}
 
-  TFRemoteReceiver::~TFRemoteReceiver()
-  {
-    shutdown();
+bool TFRemoteReceiver::snapshot(
+  const std::string & service, const std::string & path,
+  tf_visual_tools::srv::Snapshot::Response & response)
+{
+  auto client = service == "save" ? save_snapshot_client_ : load_snapshot_client_;
+  if (!client->wait_for_service(std::chrono::seconds(2))) {
+    response.message = "TF proxy is not running. Start the isolated proxy first.";
+    return false;
   }
-
-  void TFRemoteReceiver::shutdown()
-  {
-    executor_.cancel();
-    if (spin_thread_.joinable())
-      spin_thread_.join();
+  auto request = std::make_shared<tf_visual_tools::srv::Snapshot::Request>();
+  request->path = path;
+  auto future = client->async_send_request(request);
+  if (future.wait_for(std::chrono::seconds(5)) != std::future_status::ready) {
+    client->prune_pending_requests();
+    response.message = "TF proxy snapshot request timed out.";
+    return false;
   }
+  response = *future.get();
+  return response.success;
+}
 
-  bool TFRemoteReceiver::snapshot(const std::string &service, const std::string &path,
-                                  tf_visual_tools::srv::Snapshot::Response &response)
-  {
-    auto client = service == "save" ? save_snapshot_client_ : load_snapshot_client_;
-    if (!client->wait_for_service(std::chrono::seconds(2)))
-    {
-      response.message = "TF proxy is not running. Start the isolated proxy first.";
-      return false;
-    }
-    auto request = std::make_shared<tf_visual_tools::srv::Snapshot::Request>();
-    request->path = path;
-    auto future = client->async_send_request(request);
-    if (future.wait_for(std::chrono::seconds(5)) != std::future_status::ready)
-    {
-      client->prune_pending_requests();
-      response.message = "TF proxy snapshot request timed out.";
-      return false;
-    }
-    response = *future.get();
-    return response.success;
+bool TFRemoteReceiver::calibrationProxyAvailable()
+{
+  return calibration_mode_ && save_snapshot_client_->service_is_ready() &&
+         load_snapshot_client_->service_is_ready();
+}
+
+void TFRemoteReceiver::createTF(const geometry_msgs::msg::TransformStamped & create_tf_msg)
+{
+  create_tf_pub_->publish(create_tf_msg);
+}
+
+void TFRemoteReceiver::enableTF(const geometry_msgs::msg::TransformStamped & enable_tf_msg)
+{
+  enable_tf_pub_->publish(enable_tf_msg);
+}
+
+void TFRemoteReceiver::removeTF(const geometry_msgs::msg::TransformStamped & remove_tf_msg)
+{
+  remove_tf_pub_->publish(remove_tf_msg);
+}
+
+void TFRemoteReceiver::updateTF(const geometry_msgs::msg::TransformStamped & update_tf_msg)
+{
+  update_tf_pub_->publish(update_tf_msg);
+}
+
+std::vector<std::string> TFRemoteReceiver::getTFNames()
+{
+  tf_names_.clear();
+  tf_buffer_->_getFrameStrings(tf_names_);
+  return tf_names_;
+}
+
+bool TFRemoteReceiver::lookupTransform(
+  const std::string & parent, const std::string & child,
+  geometry_msgs::msg::TransformStamped & transform,
+  std::string & error)
+{
+  try {
+    transform = tf_buffer_->lookupTransform(
+      parent, child, tf2::TimePointZero,
+      tf2::durationFromSec(2.0));
+    return true;
+  } catch (const tf2::TransformException & ex) {
+    error = ex.what();
+    return false;
   }
+}
 
-  bool TFRemoteReceiver::calibrationProxyAvailable()
-  {
-    return calibration_mode_ && save_snapshot_client_->service_is_ready() &&
-           load_snapshot_client_->service_is_ready();
-  }
-
-  void TFRemoteReceiver::createTF(const geometry_msgs::msg::TransformStamped &create_tf_msg)
-  {
-    create_tf_pub_->publish(create_tf_msg);
-  }
-
-  void TFRemoteReceiver::enableTF(const geometry_msgs::msg::TransformStamped &enable_tf_msg)
-  {
-    enable_tf_pub_->publish(enable_tf_msg);
-  }
-
-  void TFRemoteReceiver::removeTF(const geometry_msgs::msg::TransformStamped &remove_tf_msg)
-  {
-    remove_tf_pub_->publish(remove_tf_msg);
-  }
-
-  void TFRemoteReceiver::updateTF(const geometry_msgs::msg::TransformStamped &update_tf_msg)
-  {
-    update_tf_pub_->publish(update_tf_msg);
-  }
-
-  std::vector<std::string> TFRemoteReceiver::getTFNames()
-  {
-    tf_names_.clear();
-    tf_buffer_->_getFrameStrings(tf_names_);
-    return tf_names_;
-  }
-
-  bool TFRemoteReceiver::lookupTransform(const std::string &parent, const std::string &child,
-                                         geometry_msgs::msg::TransformStamped &transform,
-                                         std::string &error)
-  {
-    try
-    {
-      transform = tf_buffer_->lookupTransform(parent, child, tf2::TimePointZero,
-                                              tf2::durationFromSec(2.0));
-      return true;
-    }
-    catch (const tf2::TransformException &ex)
-    {
-      error = ex.what();
-      return false;
-    }
-  }
-
-  void TFRemoteReceiver::addIMarkerMenuPub(int menu_index, const std::string &menu_name)
-  {
-    // replace ' ' with '_'
-    std::string modified_menu_name = menu_name;
-    for (std::size_t i = 0; i < modified_menu_name.size(); i++)
-    {
-      if (modified_menu_name[i] == ' ')
-        modified_menu_name[i] = '_';
-    }
-
-    std::string new_topic_name = "/imarker/" + modified_menu_name;
-    auto new_pub = this->create_publisher<std_msgs::msg::Bool>(new_topic_name, 1);
-
-    std::pair<int, rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr> new_menu_pub(menu_index, new_pub);
-    menu_pubs_.push_back(new_menu_pub);
-  }
-
-  void TFRemoteReceiver::publishIMarkerMenuSelection(int menu_index)
-  {
-    std_msgs::msg::Bool msg;
-    msg.data = true;
-
-    for (std::size_t i = 0; i < menu_pubs_.size(); i++)
-    {
-      if (menu_pubs_[i].first == menu_index)
-      {
-        menu_pubs_[i].second->publish(msg);
-        break;
-      }
+void TFRemoteReceiver::addIMarkerMenuPub(int menu_index, const std::string & menu_name)
+{
+  // replace ' ' with '_'
+  std::string modified_menu_name = menu_name;
+  for (std::size_t i = 0; i < modified_menu_name.size(); i++) {
+    if (modified_menu_name[i] == ' ') {
+      modified_menu_name[i] = '_';
     }
   }
+
+  std::string new_topic_name = "/imarker/" + modified_menu_name;
+  auto new_pub = this->create_publisher<std_msgs::msg::Bool>(new_topic_name, 1);
+
+  std::pair<int, rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr> new_menu_pub(menu_index,
+    new_pub);
+  menu_pubs_.push_back(new_menu_pub);
+}
+
+void TFRemoteReceiver::publishIMarkerMenuSelection(int menu_index)
+{
+  std_msgs::msg::Bool msg;
+  msg.data = true;
+
+  for (std::size_t i = 0; i < menu_pubs_.size(); i++) {
+    if (menu_pubs_[i].first == menu_index) {
+      menu_pubs_[i].second->publish(msg);
+      break;
+    }
+  }
+}
 
 } // end namespace tf_visual_tools
