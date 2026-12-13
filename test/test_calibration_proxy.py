@@ -26,10 +26,14 @@ class CalibrationProxyTest(unittest.TestCase):
         cls.buffer = tf2_ros.Buffer()
         cls.listener = tf2_ros.TransformListener(cls.buffer, cls.node)
         control_qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
-        cls.create_pub = cls.node.create_publisher(TransformStamped, '/rviz_tf_calibration_create', control_qos)
-        cls.update_pub = cls.node.create_publisher(TransformStamped, '/rviz_tf_calibration_update', control_qos)
-        cls.enable_pub = cls.node.create_publisher(TransformStamped, '/rviz_tf_calibration_enable', control_qos)
-        cls.remove_pub = cls.node.create_publisher(TransformStamped, '/rviz_tf_calibration_remove', control_qos)
+        cls.create_pub = cls.node.create_publisher(
+            TransformStamped, '/rviz_tf_calibration_create', control_qos)
+        cls.update_pub = cls.node.create_publisher(
+            TransformStamped, '/rviz_tf_calibration_update', control_qos)
+        cls.enable_pub = cls.node.create_publisher(
+            TransformStamped, '/rviz_tf_calibration_enable', control_qos)
+        cls.remove_pub = cls.node.create_publisher(
+            TransformStamped, '/rviz_tf_calibration_remove', control_qos)
         cls.original_dynamic_pub = cls.node.create_publisher(TFMessage, '/tf_original', 10)
         cls.original = subprocess.Popen(
             [get_package_prefix('tf2_ros') + '/lib/tf2_ros/static_transform_publisher',
@@ -37,8 +41,9 @@ class CalibrationProxyTest(unittest.TestCase):
              '--yaw', '0.0', '--frame-id', 'base_link', '--child-frame-id', 'lidar',
              '--ros-args', '-r', '/tf:=/tf_original', '-r', '/tf_static:=/tf_static_original'])
         cls.proxy = subprocess.Popen(
-            [get_package_prefix('tf_visual_tools') + '/lib/tf_visual_tools/tf_publisher_node', '--ros-args',
-             '-r', '__node:=tf_calibration_proxy_test', '-p', 'manage_existing_tf:=true'])
+            [get_package_prefix('tf_visual_tools') + '/lib/tf_visual_tools/tf_publisher_node',
+             '--ros-args', '-r', '__node:=tf_calibration_proxy_test',
+             '-p', 'manage_existing_tf:=true'])
         cls.directory = tempfile.TemporaryDirectory()
         time.sleep(2)
 
@@ -122,10 +127,12 @@ class CalibrationProxyTest(unittest.TestCase):
         path = Path(self.directory.name) / 'tree.tf'
         saved = self.snapshot('save_snapshot', path)
         self.assertEqual(len(saved.original), 2)
-        lines = [line for line in path.read_text().splitlines() if line and not line.startswith('#')]
+        lines = [line for line in path.read_text().splitlines()
+                 if line and not line.startswith('#')]
         self.assertEqual(len(lines), 2)
-        self.assertTrue(any(line.startswith('1 1 base_link lidar ') and float(line.split()[4]) == 1.0
-                            for line in lines))
+        self.assertTrue(any(
+            line.startswith('1 1 base_link lidar ') and float(line.split()[4]) == 1.0
+            for line in lines))
         self.assertTrue(any(line.startswith('0 0 world base_link ') for line in lines))
         self.command(self.remove_pub, 'base_link', 'lidar', 0)
         self.wait_x('base_link', 'lidar', 1.0)
@@ -157,7 +164,8 @@ class CalibrationProxyTest(unittest.TestCase):
         self.command(self.enable_pub, 'world_dynamic', 'base_dynamic', 6)
         current = self.node.get_clock().now().nanoseconds
         changed = self.wait_x('world_dynamic', 'base_dynamic', 6)
-        self.assertGreaterEqual(changed.header.stamp.sec * 10**9 + changed.header.stamp.nanosec, current - 10**9)
+        stamp = changed.header.stamp.sec * 10**9 + changed.header.stamp.nanosec
+        self.assertGreaterEqual(stamp, current - 10**9)
         self.command(self.remove_pub, 'world_dynamic', 'base_dynamic', 0)
         self.wait_x('world_dynamic', 'base_dynamic', 7)
 
@@ -165,7 +173,8 @@ class CalibrationProxyTest(unittest.TestCase):
         self.wait_x('base_link', 'lidar', 1.0)
         received = []
         qos = QoSProfile(depth=100, durability=DurabilityPolicy.TRANSIENT_LOCAL)
-        subscription = self.node.create_subscription(TFMessage, '/tf_static', lambda msg: received.extend(msg.transforms), qos)
+        subscription = self.node.create_subscription(
+            TFMessage, '/tf_static', lambda msg: received.extend(msg.transforms), qos)
         end = time.monotonic() + 1.5
         while time.monotonic() < end:
             rclpy.spin_once(self.node, timeout_sec=0.1)

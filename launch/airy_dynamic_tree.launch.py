@@ -1,10 +1,8 @@
-'''
-Author: Steve GUO
-Date: 2026-12-11 13:51:08
-LastEditors: Steve GUO
-LastEditTime: 2026-12-11 13:53:00
-Description: content
-'''
+# Author: Steve GUO
+# Date: 2026-12-11 13:51:08
+# LastEditors: Steve GUO
+# LastEditTime: 2026-12-11 13:53:00
+# Description: content
 """Publish the Airy TF tree dynamically on /tf."""
 
 import math
@@ -16,11 +14,13 @@ from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.substitutions import LaunchConfiguration
 from tf2_ros import TransformBroadcaster
 
+
 def make_tf(parent, child, xyz, rpy=None, quaternion=None):
     tf = TransformStamped()
     tf.header.frame_id = parent
     tf.child_frame_id = child
-    tf.transform.translation.x, tf.transform.translation.y, tf.transform.translation.z = map(float, xyz)
+    translation = tf.transform.translation
+    translation.x, translation.y, translation.z = map(float, xyz)
     if quaternion is not None:
         tf.transform.rotation.x, tf.transform.rotation.y, \
             tf.transform.rotation.z, tf.transform.rotation.w = quaternion
@@ -34,6 +34,7 @@ def make_tf(parent, child, xyz, rpy=None, quaternion=None):
         tf.transform.rotation.y = cr * sp * cy + sr * cp * sy
         tf.transform.rotation.z = cr * cp * sy - sr * sp * cy
     return tf
+
 
 def launch_setup(context, *args, **kwargs):
     use_sim_time = LaunchConfiguration('use_sim_time').perform(context) == 'true'
@@ -66,6 +67,7 @@ def launch_setup(context, *args, **kwargs):
         if rclpy.ok():
             rclpy.shutdown()
     return []
+
 
 def generate_launch_description():
     return LaunchDescription([

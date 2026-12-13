@@ -58,7 +58,9 @@ def main():
                 if args.require_source and formal != [args.require_source]:
                     errors.append(f'{topic}: expected only {args.require_source}, got {formal}')
                 if args.require_isolated_node and isolated != [args.require_isolated_node]:
-                    errors.append(f'{topic}_original: expected only {args.require_isolated_node}, got {isolated}')
+                    errors.append(
+                        f'{topic}_original: expected only '
+                        f'{args.require_isolated_node}, got {isolated}')
             formal = graph.get('/tf', []) + graph.get('/tf_static', [])
             if args.require_exclusive:
                 allowed = {'/tf_calibration_proxy'}

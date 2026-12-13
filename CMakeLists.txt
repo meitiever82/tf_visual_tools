@@ -36,8 +36,8 @@ qt5_wrap_cpp(MOC_FILES
   include/tf_visual_tools/tf_visual_tools_gui.hpp
 )
 
-add_library(tf_visual_tools_gui 
-  src/tf_visual_tools_gui.cpp 
+add_library(tf_visual_tools_gui
+  src/tf_visual_tools_gui.cpp
   src/gui_remote_receiver.cpp
   src/tf_manager.cpp
   src/tf_snapshot.cpp
@@ -91,20 +91,21 @@ install(DIRECTORY include/
 install(FILES plugin_description.xml
         DESTINATION share/${PROJECT_NAME}
 )
-install(DIRECTORY 
-            launch
-            config
-        DESTINATION share/${PROJECT_NAME}
+install(DIRECTORY
+  launch
+  config
+  DESTINATION share/${PROJECT_NAME}
 )
-install(PROGRAMS scripts/isolate_static_tf_publisher.sh
-                 scripts/resolve_original_parameters.py
-                 scripts/publisher_command.py
-                 scripts/restart_publisher.py
-                 scripts/inspect_tf_publishers.py
-                 scripts/set_ros_parameter.py
-                 scripts/verify_tf_restoration.py
-                 scripts/save_lidar_calibration.py
-        DESTINATION lib/${PROJECT_NAME})
+install(PROGRAMS
+  scripts/isolate_static_tf_publisher.sh
+  scripts/resolve_original_parameters.py
+  scripts/publisher_command.py
+  scripts/restart_publisher.py
+  scripts/inspect_tf_publishers.py
+  scripts/set_ros_parameter.py
+  scripts/verify_tf_restoration.py
+  scripts/save_lidar_calibration.py
+  DESTINATION lib/${PROJECT_NAME})
 ament_export_include_directories(include)
 ament_export_targets(export_tf_visual_tools)
 pluginlib_export_plugin_description_file(rviz_common plugin_description.xml)

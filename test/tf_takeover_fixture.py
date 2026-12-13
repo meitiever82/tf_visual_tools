@@ -1,25 +1,28 @@
 #!/usr/bin/env python3
 """Small executable for isolated takeover tests, never used on a vehicle."""
-import sys
 import os
 from pathlib import Path
+import sys
 
-import rclpy
 from geometry_msgs.msg import TransformStamped
-from rclpy.qos import DurabilityPolicy, QoSProfile
+import rclpy
+from rclpy.executors import ExternalShutdownException
 import tf2_ros
 
 
 def main():
     rclpy.init()
-    node = rclpy.create_node('tf_takeover_fixture', automatically_declare_parameters_from_overrides=True)
+    node = rclpy.create_node(
+        'tf_takeover_fixture', automatically_declare_parameters_from_overrides=True)
     if not node.has_parameter('fixture_value'):
         node.declare_parameter('fixture_value', 'default')
     fixture_value = node.get_parameter('fixture_value').value
     node.get_logger().info('fixture_value=' + str(fixture_value))
-    Path(os.environ['TAKEOVER_CONTEXT_OUTPUT']).write_text(
-        os.getcwd() + '\n' + os.environ['ROS_DOMAIN_ID'] + '\n' +
-        os.environ['ROS_LOCALHOST_ONLY'] + '\n' + fixture_value + '\n')
+    context_output = os.environ.get('TAKEOVER_CONTEXT_OUTPUT')
+    if context_output:
+        Path(context_output).write_text(
+            os.getcwd() + '\n' + os.environ.get('ROS_DOMAIN_ID', '') + '\n' +
+            os.environ.get('ROS_LOCALHOST_ONLY', '') + '\n' + str(fixture_value) + '\n')
     dynamic = tf2_ros.TransformBroadcaster(node)
     static = tf2_ros.StaticTransformBroadcaster(node)
     message = TransformStamped()
@@ -38,6 +41,8 @@ def main():
     timer = node.create_timer(0.05, publish)
     try:
         rclpy.spin(node)
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass
     finally:
         node.destroy_timer(timer)
         node.destroy_node()
@@ -46,7 +51,5 @@ def main():
 
 
 if __name__ == '__main__':
-    try:
-        main()
-    except KeyboardInterrupt:
-        sys.exit(0)
+    main()
+    sys.exit(0)

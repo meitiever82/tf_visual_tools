@@ -37,7 +37,9 @@ def main():
             raise RuntimeError('Parameter request timed out: ' + args.node)
         response = future.result()
         if response is None or len(response.results) != 1 or not response.results[0].successful:
-            reason = '' if response is None or not response.results else ': ' + response.results[0].reason
+            reason = ''
+            if response is not None and response.results:
+                reason = ': ' + response.results[0].reason
             raise RuntimeError('Parameter was rejected: ' + args.name + reason)
     finally:
         node.destroy_node()

@@ -82,8 +82,8 @@ class TakeoverRestorationTest(unittest.TestCase):
             self.restored.stop()
         self.original_log.close()
         if self.preserve_temp:
-            destination = Path(os.environ.get('TAKEOVER_TEST_DIAGNOSTICS',
-                                               '/tmp/tf_takeover_diagnostics'))
+            destination = Path(os.environ.get(
+                'TAKEOVER_TEST_DIAGNOSTICS', '/tmp/tf_takeover_diagnostics'))
             if destination.exists():
                 shutil.rmtree(destination)
             shutil.copytree(self.temp.name, destination)
@@ -107,8 +107,9 @@ class TakeoverRestorationTest(unittest.TestCase):
         preflight = subprocess.run(
             self.script_arguments('--check', Path(self.temp.name) / 'preflight'),
             env=os.environ, text=True, capture_output=True, timeout=30)
-        self.assertEqual(preflight.returncode, 0,
-                         preflight.stdout + preflight.stderr + Path(self.original_log.name).read_text())
+        self.assertEqual(
+            preflight.returncode, 0,
+            preflight.stdout + preflight.stderr + Path(self.original_log.name).read_text())
         self.assertIsNone(self.original.poll())
         log_path = Path(self.temp.name) / 'takeover.log'
         with log_path.open('w+') as log:
@@ -126,16 +127,19 @@ class TakeoverRestorationTest(unittest.TestCase):
             else:
                 self.fail('Takeover did not activate: ' + log_path.read_text())
             self.assertIsNotNone(self.original.poll(), 'Original was not stopped')
-            isolated_pid = int(next(Path(self.temp.name, 'takeover').glob('isolated_*.pid')).read_text())
+            pid_file = next(Path(self.temp.name, 'takeover').glob('isolated_*.pid'))
+            isolated_pid = int(pid_file.read_text())
             isolated_argv = Path(f'/proc/{isolated_pid}/cmdline').read_bytes()
             self.assertIn(b'__node:=tf_fixture_original\0', isolated_argv)
             rclpy.init()
             node = Node('takeover_test_observer')
             received = {'static': [], 'dynamic': []}
             static_qos = QoSProfile(depth=10, durability=DurabilityPolicy.TRANSIENT_LOCAL)
-            static_sub = node.create_subscription(TFMessage, '/tf_static',
+            static_sub = node.create_subscription(
+                TFMessage, '/tf_static',
                 lambda msg: received['static'].extend(msg.transforms), static_qos)
-            dynamic_sub = node.create_subscription(TFMessage, '/tf',
+            dynamic_sub = node.create_subscription(
+                TFMessage, '/tf',
                 lambda msg: received['dynamic'].extend(msg.transforms), 10)
             deadline = time.monotonic() + 10
             while time.monotonic() < deadline:
@@ -155,7 +159,8 @@ class TakeoverRestorationTest(unittest.TestCase):
             self.assertEqual(self.takeover.wait(timeout=45), 130, log_path.read_text())
             output = log_path.read_text()
             self.assertIn('Original publisher restored', output, output)
-            self.assertIn('Verified effective parameters and complete dynamic/static TF tree.', output)
+            self.assertIn(
+                'Verified effective parameters and complete dynamic/static TF tree.', output)
             self.assertNotIn('RESTORE NOT VERIFIED', output)
             match = re.search(r'Original publisher restored as PID (\d+)', output)
             self.assertIsNotNone(match)

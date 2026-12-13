@@ -63,5 +63,6 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError, subprocess.SubprocessError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError,
+            subprocess.SubprocessError) as exc:
         sys.exit(f'ERROR: {exc}')

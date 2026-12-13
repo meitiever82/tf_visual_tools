@@ -5,7 +5,7 @@ from pathlib import Path
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from verify_tf_restoration import equivalent
+from verify_tf_restoration import equivalent  # noqa: E402
 
 
 class RestorationComparisonTest(unittest.TestCase):
@@ -20,12 +20,14 @@ class RestorationComparisonTest(unittest.TestCase):
                                                'quaternion': [0, 0, 0, 1]}},
         }
         isolated = copy.deepcopy(base)
+        base_parameters = next(iter(base['parameters'].values()))['ros__parameters']
         isolated['parameters'] = {'/perception/preprocess/static_tf_publisher_original': {
-            'ros__parameters': copy.deepcopy(next(iter(base['parameters'].values()))['ros__parameters'])}}
+            'ros__parameters': copy.deepcopy(base_parameters)}}
         parameters = next(iter(isolated['parameters'].values()))['ros__parameters']
         for topic in ('tf', 'tf_static'):
             key = 'qos_overrides./' + topic + '.publisher.depth'
-            parameters['qos_overrides./' + topic + '_original.publisher.depth'] = parameters.pop(key)
+            renamed = 'qos_overrides./' + topic + '_original.publisher.depth'
+            parameters[renamed] = parameters.pop(key)
         isolated['transforms']['top_lidar_frame']['quaternion'] = [-0.0, -0.0, -0.0, -1.0]
         self.assertFalse(any(equivalent(isolated, base).values()))
         isolated['transforms']['top_lidar_frame']['translation'][0] = 0

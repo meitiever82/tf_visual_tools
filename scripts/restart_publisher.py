@@ -22,7 +22,8 @@ def main():
     parser.add_argument('--log', type=Path, required=True)
     parser.add_argument('--pid-file', type=Path, required=True)
     args = parser.parse_args()
-    saved = dict(item.split(b'=', 1) for item in args.context.read_bytes().split(b'\0') if b'=' in item)
+    saved = dict(item.split(b'=', 1)
+                 for item in args.context.read_bytes().split(b'\0') if b'=' in item)
     cwd = os.fsdecode(saved[b'cwd'])
     if not os.path.isdir(cwd):
         raise RuntimeError('Original publisher working directory is unavailable')

@@ -23,7 +23,8 @@ def dump(node):
     try:
         client = client_node.create_client(GetParameters, node + '/get_parameters')
         list_client = client_node.create_client(ListParameters, node + '/list_parameters')
-        if not client.wait_for_service(timeout_sec=5.0) or not list_client.wait_for_service(timeout_sec=5.0):
+        if (not client.wait_for_service(timeout_sec=5.0) or
+                not list_client.wait_for_service(timeout_sec=5.0)):
             raise RuntimeError('Parameter services are not available: ' + node)
         list_future = list_client.call_async(ListParameters.Request())
         deadline = time.monotonic() + 5.0
@@ -67,9 +68,11 @@ def snapshot(node, isolated_topics=False, expected=None, observe_seconds=5.0):
             }
 
     suffix = '_original' if isolated_topics else ''
-    dynamic = handle.create_subscription(TFMessage, '/tf' + suffix, lambda msg: receive(msg, False), 100)
+    dynamic = handle.create_subscription(
+        TFMessage, '/tf' + suffix, lambda msg: receive(msg, False), 100)
     static_qos = QoSProfile(depth=100, durability=DurabilityPolicy.TRANSIENT_LOCAL)
-    static = handle.create_subscription(TFMessage, '/tf_static' + suffix, lambda msg: receive(msg, True), static_qos)
+    static = handle.create_subscription(
+        TFMessage, '/tf_static' + suffix, lambda msg: receive(msg, True), static_qos)
     # A baseline observes the full configured window. Verification first waits
     # for every baseline edge, then collects a short settling window for extras.
     settling_deadline = None
@@ -98,10 +101,12 @@ def equivalent(actual, expected, compare_dynamic_values=True):
             prefix = 'qos_overrides./' + isolated + '.'
             for key in list(node_parameters):
                 if key.startswith(prefix):
-                    node_parameters['qos_overrides./' + original + '.' + key[len(prefix):]] = node_parameters.pop(key)
+                    renamed = 'qos_overrides./' + original + '.' + key[len(prefix):]
+                    node_parameters[renamed] = node_parameters.pop(key)
         return node_parameters
 
-    differences = {'parameters': canonical(actual['parameters']) != canonical(expected['parameters'])}
+    differences = {
+        'parameters': canonical(actual['parameters']) != canonical(expected['parameters'])}
     actual_transforms = actual['transforms']
     expected_transforms = expected['transforms']
     if actual_transforms.keys() != expected_transforms.keys():
@@ -169,5 +174,6 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except (OSError, RuntimeError, subprocess.SubprocessError, KeyError, TypeError, ValueError, yaml.YAMLError) as exc:
+    except (OSError, RuntimeError, subprocess.SubprocessError, KeyError, TypeError,
+            ValueError, yaml.YAMLError) as exc:
         sys.exit(f'ERROR: {exc}')

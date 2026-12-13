@@ -42,7 +42,8 @@ class TakeoverHelpersTest(unittest.TestCase):
         return [os.fsdecode(value) for value in output.read_bytes().split(b'\0') if value]
 
     def test_ros_argument_scope_and_isolated_remaps(self):
-        argv = [sys.executable, '-r', 'application-option', str(self.root / 'test/tf_takeover_fixture.py'),
+        argv = [sys.executable, '-r', 'application-option',
+                str(self.root / 'test/tf_takeover_fixture.py'),
                 '--ros-args', '-r', '__node:=tf_fixture', '-r', '/tf:=/other_tf', '--',
                 '--params-file', 'application.yaml', '-r', 'application-remap']
         output = self.command(argv, isolated=True)
@@ -83,7 +84,8 @@ class TakeoverHelpersTest(unittest.TestCase):
         self.assertIsNone(self.processes[-1].poll(),
                           (self.directory / 'fixture.log').read_text())
         resolved = self.directory / 'actual.yaml'
-        result = subprocess.run([sys.executable, str(self.root / 'scripts/resolve_original_parameters.py'),
+        resolver = str(self.root / 'scripts/resolve_original_parameters.py')
+        result = subprocess.run([sys.executable, resolver,
                                  str(self.processes[-1].pid), '/ns/tf_fixture', str(resolved)],
                                 capture_output=True, text=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
