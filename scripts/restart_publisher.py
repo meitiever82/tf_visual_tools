@@ -2,6 +2,7 @@
 """Start a saved publisher argv with its captured cwd and ROS communication environment."""
 import argparse
 import os
+import shutil
 from pathlib import Path
 import sys
 
@@ -37,6 +38,9 @@ def main():
     if not argv:
         raise RuntimeError('Saved publisher argv is empty')
     executable = os.fsdecode(argv[0])
+    if '/' not in executable:
+        executable = shutil.which(
+            executable, path=os.fsdecode(environment.get(b'PATH', b''))) or executable
     if os.path.realpath(executable) != os.path.realpath(args.executable):
         raise RuntimeError('Saved executable differs from the selected publisher')
     try:

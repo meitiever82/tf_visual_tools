@@ -3,7 +3,15 @@
 import argparse
 import os
 from pathlib import Path
+import shutil
 import sys
+
+
+def resolve_command(command):
+    """Resolve argv[0] like exec does: bare names are looked up in PATH."""
+    if '/' not in command:
+        command = shutil.which(command) or command
+    return os.path.realpath(command)
 
 
 def main():
@@ -17,7 +25,7 @@ def main():
     parser.add_argument('--original-node')
     args = parser.parse_args()
     argv = [os.fsdecode(value) for value in args.cmdline.read_bytes().split(b'\0') if value]
-    if not argv or os.path.realpath(argv[0]) != os.path.realpath(args.executable):
+    if not argv or resolve_command(argv[0]) != os.path.realpath(args.executable):
         raise ValueError('Saved executable differs from the selected publisher')
     namespace, basename = (args.original_node or args.node).rsplit('/', 1)
     output = []
