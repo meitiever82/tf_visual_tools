@@ -8,7 +8,53 @@ ros2 launch tf_visual_tools tf_publisher.launch.py
 
 默认启动 `tf_publisher_node` 和带 `boonray.rviz` 的 RViz。普通模式以 50 Hz 发布启用的调整值，不接管、不停止、不修改车辆原发布器。Add / Remove、Manipulate 和 Save / Load 均可独立使用，无需代理或接管脚本。
 
-以下代理和接管功能仅作为备用工具保留，不参与默认 launch。
+普通模式不能用来调整已有的 TF tree：原发布器仍在写同样的帧，TF2 对同一
+`parent/child` 只保留先到的那条边。要微调已有 tree 必须用下面的代理模式。
+
+## 代理模式快速上手
+
+两个终端。第一条启动代理和 RViz：
+
+```bash
+ros2 launch tf_visual_tools tf_publisher_takeover.launch.py
+```
+
+`tf_source_launch` 默认是 `none`，即不在这里启动任何 TF 源，启动日志会打印
+第二条命令。演示静态树：
+
+```bash
+ros2 launch tf_visual_tools airy_tf_tree.launch.py \
+  tf_static_topic:=/tf_static_original use_sim_time:=false
+```
+
+演示动态树（二选一，不要同时启动）：
+
+```bash
+ros2 launch tf_visual_tools airy_dynamic_tree.launch.py \
+  tf_topic:=/tf_original use_sim_time:=false
+```
+
+**topic 参数必须带。** 两个 tree launch 默认发布真实的 `/tf`、`/tf_static`；
+不带参数就会与代理冲突，表现为 `/tf_static` 有两个发布者而代理在
+`/tf_static_original` 上收不到任何数据。想回到一条命令启动静态树，用
+`tf_source_launch:=airy_tf_tree.launch.py`。
+
+调整时在 **Manipulate** 页导入**直接边**：父帧填 `from:`，子帧填 `to:`。
+`base_link` 到 `rslidar` 是经由 `imu_link` 组合出来的间接变换，面板会用
+`This is a composed transform` 拒绝它。此时应调整 `imu_link -> rslidar`，或
+`base_link -> imu_link`。GUI 用 `tf2::BufferCore::_getParent` 查询真实直接父帧，
+不再依赖 `lookupTransform` 的返回值判断——后者对间接变换同样返回
+`header.frame_id == parent`，因此原来的判断恒为假。
+
+普通模式的 **Enable publishing** 按钮不等于接管；接管是
+`manage_existing_tf` 代理，由上面的 launch 文件负责。
+
+验证生效值：
+
+```bash
+ros2 run tf2_ros tf2_echo imu_link rslidar
+ros2 topic info /tf_static    # publisher count 必须为 1
+```
 
 ## 目标
 
@@ -72,6 +118,22 @@ TF 不得从 static 转为 dynamic，也不得从 dynamic 转为 static。输出
 6. 不停止整套车辆 launch；不修改原源码或原 launch 文件。
 
 接管改变的是运行时进程和启动参数，而不是原车代码。
+
+## 同一 ROS 域内的其他发布者
+
+代理只能重定向由它自己启动的发布者。若同一 `ROS_DOMAIN_ID` 上还有别的进程（同一台机器的另一个终端，或另一台机器上的整套 stack）也在发布 `/tf` 或 `/tf_static`，TF2 对同一 `parent/child` 只保留先到的那条边，代理的覆盖值会被静默丢弃——表现为"GUI 改了但 RViz 没反应"。
+
+典型症状：`ros2 topic info /tf_static` 的发布者数量大于 1；`ros2 node list` 出现 `there are nodes in the graph that share an exact name`。
+
+代理启动 3 秒后会自检一次，发现同名话题上有其他发布者就打印 WARN
+`Other nodes also advertise ...` 并点名节点。这只是提示：已停止但未退干净的
+进程在 DDS 上仍留有端点，也会触发它，而此时它抢不走任何帧。看到告警先用
+`ros2 topic echo` 确认对方是否真的还在发数据，再按以下顺序处理：
+
+1. 停掉多余的那份发布器（确认它确实不属于当前标定会话后再停）。
+2. 或者给整个标定会话指定独立域：`ros2 launch tf_visual_tools tf_publisher_takeover.launch.py domain_id:=42`，RViz 也用 `ROS_DOMAIN_ID=42` 启动。`domain_id` 默认 `inherit`，即沿用当前环境。
+
+隔离域下代理与源是唯一发布者，覆盖立即生效。注意此时其他终端必须显式 `export ROS_DOMAIN_ID=42` 才能看到这些话题。
 
 ## 退出与恢复
 

@@ -83,6 +83,108 @@ slow  o
 #### Manipulation with the Interactive Markers:
 1. Interactive Marker positions are changed by dragging either the grey box or grabbing one of the arrows or rings to change position or rotation of a single degree of freedom.
 
+## Calibrating an existing TF tree (proxy mode)
+
+Normal mode above publishes the TFs you create on `/tf`. It never touches another
+node's output, so an existing tree cannot be adjusted that way: the original
+publisher keeps writing the same frames and TF2 keeps whichever value arrives
+first. Proxy mode is the mode to use when a tree is already being published and
+you want to fine-tune some of its edges.
+
+The proxy owns `/tf` and `/tf_static`. The original publishers write
+`/tf_original` and `/tf_static_original` instead. The proxy caches the whole
+tree, forwards every untouched edge, and replaces only the edges you enabled.
+
+```text
+original dynamic publisher -> /tf_original        --+
+                                                    +-> proxy -> /tf, /tf_static
+original static publisher  -> /tf_static_original --+
+```
+
+### Start it
+
+Two terminals. The first one starts the proxy and RViz:
+
+```bash
+ros2 launch tf_visual_tools tf_publisher_takeover.launch.py
+```
+
+It prints the second command for you. For the demo static tree:
+
+```bash
+ros2 launch tf_visual_tools airy_tf_tree.launch.py \
+  tf_static_topic:=/tf_static_original use_sim_time:=false
+```
+
+Or the demo dynamic tree (choose one, not both):
+
+```bash
+ros2 launch tf_visual_tools airy_dynamic_tree.launch.py \
+  tf_topic:=/tf_original use_sim_time:=false
+```
+
+**The topic override is required.** Both tree launch files default to the real
+`/tf` and `/tf_static`; without the override they collide with the proxy, so
+`/tf_static` has two publishers and the proxy receives nothing. To have the
+first command start the static tree itself, pass
+`tf_source_launch:=airy_tf_tree.launch.py`.
+
+If another stack on the same ROS domain publishes the same frames, put this
+whole session on a private domain so nothing else can win the frame:
+
+```bash
+ros2 launch tf_visual_tools tf_publisher_takeover.launch.py domain_id:=42
+```
+
+Every other terminal then needs `export ROS_DOMAIN_ID=42` before the second
+command or any `ros2 topic` call. The printed source command already includes
+this prefix.
+
+### Adjust an edge
+
+1. Open the **Manipulate** tab.
+2. Enter the edge's **direct** parent in `from:` and its child in `to:`, then
+   import it. Only direct edges can be adjusted: `base_link` to `rslidar` is a
+   composed transform (`base_link -> imu_link -> rslidar`), so the panel rejects
+   it with *This is a composed transform*. Adjust `imu_link -> rslidar`, or
+   `base_link -> imu_link`, instead.
+3. Change the six values, or drag the interactive marker. Translation is in
+   metres, `roll pitch yaw` in degrees. Small increments work best, for example
+   `Delta xyz` `0.005` and `Delta rpy` `0.1`.
+4. The edge is published on the topic matching its original type: a static edge
+   goes to `/tf_static` on change, a dynamic edge to `/tf` at 50 Hz.
+5. Disabling the override restores the cached original value.
+
+The **Enable publishing** button in normal mode is not what takes a tree over;
+takeover is the `manage_existing_tf` proxy, which the launch file above sets up.
+
+Verify the effective value from a shell:
+
+```bash
+ros2 run tf2_ros tf2_echo imu_link rslidar
+ros2 topic info /tf_static        # publisher count must be 1
+```
+
+### Save and load
+
+The **Save / Load** tab writes a snapshot of the whole discovered tree, not just
+the edges you changed. Each entry stores the parent, child, dynamic/static type,
+original value, effective value and the modified flag. Loading a file re-enables
+its modified edges after you confirm. Nothing is written back to a vehicle
+calibration YAML automatically.
+
+### Limits
+
+The proxy can only redirect publishers it started. A publisher launched
+elsewhere, such as one started by a vehicle bring-up launch, still writes the
+real topics and wins the frame. Three seconds after startup the proxy logs
+`Other nodes also advertise ...` when it sees such a publisher. That warning is
+harmless if the other node publishes nothing; check with `ros2 topic echo`
+before assuming it is the cause of a problem. For real vehicle takeover use
+`scripts/isolate_static_tf_publisher.sh`, which stops, verifies and restores the
+original process. See `TF_PROXY_DESIGN.md` for the full contract and the
+operator rules.
+
 ### Saving and Loading TFs
 ![](resources/save_tab.png)
 
