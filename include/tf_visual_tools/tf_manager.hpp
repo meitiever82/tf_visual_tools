@@ -91,27 +91,27 @@ private:
   void publishCachedTFs();
   void checkCompetingPublishers();
 
+  rclcpp::TimerBase::SharedPtr conflict_timer_;
+  rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr forwarding_callback_handle_;
   rclcpp::Subscription<geometry_msgs::msg::TransformStamped>::SharedPtr create_tf_sub_;
   rclcpp::Subscription<geometry_msgs::msg::TransformStamped>::SharedPtr enable_tf_sub_;
   rclcpp::Subscription<geometry_msgs::msg::TransformStamped>::SharedPtr remove_tf_sub_;
   rclcpp::Subscription<geometry_msgs::msg::TransformStamped>::SharedPtr update_tf_sub_;
-
-  std::vector<geometry_msgs::msg::TransformStamped> active_tfs_;
-  bool manage_existing_tf_;
-  bool forwarding_enabled_;
-  std::vector<std::string> overridden_tfs_;
-  std::map<std::string, geometry_msgs::msg::TransformStamped> original_dynamic_tfs_;
-  std::map<std::string, geometry_msgs::msg::TransformStamped> original_static_tfs_;
-  std::mutex tf_mutex_;
   rclcpp::Subscription<tf2_msgs::msg::TFMessage>::SharedPtr original_tf_sub_;
   rclcpp::Subscription<tf2_msgs::msg::TFMessage>::SharedPtr original_static_tf_sub_;
   rclcpp::Publisher<tf2_msgs::msg::TFMessage>::SharedPtr tf_pub_;
   rclcpp::Publisher<tf2_msgs::msg::TFMessage>::SharedPtr static_tf_pub_;
   rclcpp::Service<tf_visual_tools::srv::Snapshot>::SharedPtr save_snapshot_service_;
   rclcpp::Service<tf_visual_tools::srv::Snapshot>::SharedPtr load_snapshot_service_;
-  rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr forwarding_callback_handle_;
-  rclcpp::TimerBase::SharedPtr conflict_timer_;
+
   bool conflict_reported_ = false;
+  bool manage_existing_tf_;
+  bool forwarding_enabled_;
+  std::mutex tf_mutex_;
+  std::vector<std::string> overridden_tfs_;
+  std::vector<geometry_msgs::msg::TransformStamped> active_tfs_;
+  std::map<std::string, geometry_msgs::msg::TransformStamped> original_dynamic_tfs_;
+  std::map<std::string, geometry_msgs::msg::TransformStamped> original_static_tfs_;
 };
 } // namespace tf_visual_tools
 

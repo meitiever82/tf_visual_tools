@@ -50,25 +50,24 @@ RvizTFPublisher::RvizTFPublisher()
 {
   manage_existing_tf_ = this->declare_parameter("manage_existing_tf", false);
   forwarding_enabled_ = this->declare_parameter("forwarding_enabled", manage_existing_tf_);
+  // forwarding_enabled 从 false → true 时立即补发缓存中的 TF
   forwarding_callback_handle_ = this->add_on_set_parameters_callback(
     [this](const std::vector<rclcpp::Parameter> & parameters) {
       std::lock_guard<std::mutex> lock(tf_mutex_);
       rcl_interfaces::msg::SetParametersResult result;
       result.successful = true;
       for (const auto & parameter : parameters) {
-        if (parameter.get_name() == "forwarding_enabled" &&
-        parameter.get_type() == rclcpp::ParameterType::PARAMETER_BOOL)
+        if (parameter.get_name() == "forwarding_enabled" && parameter.get_type() == rclcpp::ParameterType::PARAMETER_BOOL)
         {
           const bool was_enabled = forwarding_enabled_;
           forwarding_enabled_ = parameter.as_bool();
-          if (forwarding_enabled_ && !was_enabled) {
+          if (forwarding_enabled_ && !was_enabled)
             publishCachedTFs();
-          }
         }
       }
       return result;
     });
-  this->declare_parameter<std::vector<std::string>>("managed_children", std::vector<std::string>{});
+
   // Ordinary tf_visual_tools must not claim the vehicle's static TF topic.
   // Only the isolated calibration proxy may publish calibrated static TF.
   if (manage_existing_tf_) {
@@ -96,9 +95,7 @@ RvizTFPublisher::RvizTFPublisher()
     original_static_tf_sub_ = this->create_subscription<tf2_msgs::msg::TFMessage>(
       "/tf_static_original", rclcpp::QoS(100).transient_local(),
       [this](const tf2_msgs::msg::TFMessage::SharedPtr msg) {receiveOriginalTF(msg, true);});
-    RCLCPP_WARN(
-      get_logger(),
-      "TF calibration proxy active. Original topics: /tf_original and /tf_static_original");
+    RCLCPP_WARN(get_logger(), "TF calibration proxy active. Original topics: /tf_original and /tf_static_original");
     // The proxy cannot silence a publisher it did not start. If another node
     // also writes /tf or /tf_static, TF2 keeps whichever parent arrives first
     // and silently drops the other, so an override would look like a no-op.
@@ -126,9 +123,7 @@ RvizTFPublisher::RvizTFPublisher()
   }
 }
 
-void RvizTFPublisher::receiveOriginalTF(
-  const tf2_msgs::msg::TFMessage::SharedPtr msg,
-  bool is_static)
+void RvizTFPublisher::receiveOriginalTF(const tf2_msgs::msg::TFMessage::SharedPtr msg, bool is_static)
 {
   tf2_msgs::msg::TFMessage forwarded;
   {
