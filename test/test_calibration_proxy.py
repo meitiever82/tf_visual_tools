@@ -182,6 +182,59 @@ class CalibrationProxyTest(unittest.TestCase):
         # Late-joiner receives one retained message; there must not be a 50 Hz stream.
         self.assertLessEqual(len(received), 1)
 
+    def test_static_override_then_restore_message_sequence(self):
+        """
+        Assert the published sequence, not just the eventual value.
+
+        A transient-local subscriber is handed the latched history on discovery,
+        so the retained messages must be drained before any command is sent.
+        Judging by the first value seen after a command would mistake that
+        history for a fresh publication and report a restore that never happened.
+
+        Each phase also has to run until the subscription goes quiet: a command
+        is published repeatedly for reliability, and its messages are still
+        queued after the first callback. Clearing the list at that point would
+        leak the previous phase's values into the next assertion.
+        """
+        self.wait_x('base_link', 'lidar', 1.0)
+        received = []
+        qos = QoSProfile(depth=100, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        subscription = self.node.create_subscription(
+            TFMessage, '/tf_static',
+            lambda msg: received.extend(
+                item.transform.translation.x for item in msg.transforms
+                if item.child_frame_id == 'lidar'), qos)
+
+        def settle(duration=2.0, quiet=0.4):
+            """Spin until nothing new arrives for `quiet` seconds."""
+            end = time.monotonic() + duration
+            last = time.monotonic()
+            count = -1
+            while time.monotonic() < end:
+                rclpy.spin_once(self.node, timeout_sec=0.05)
+                if len(received) != count:
+                    count = len(received)
+                    last = time.monotonic()
+                elif time.monotonic() - last >= quiet:
+                    break
+
+        try:
+            # Drain the retained history before measuring any new publication.
+            settle()
+            received.clear()
+            self.command(self.enable_pub, 'base_link', 'lidar', 3.5)
+            settle()
+            self.assertTrue(received, 'override was never published on /tf_static')
+            self.assertEqual(set(received), {3.5})
+            received.clear()
+            self.command(self.remove_pub, 'base_link', 'lidar', 0)
+            settle()
+            # Restore must republish the cached original, not the override value.
+            self.assertTrue(received, 'removal never restored the original value')
+            self.assertEqual(set(received), {1.0})
+        finally:
+            self.node.destroy_subscription(subscription)
+
     def test_legacy_topics_and_snapshot_mismatch_are_rejected(self):
         self.publish_dynamic('legacy_parent', 'legacy_child', 8)
         self.wait_x('legacy_parent', 'legacy_child', 8)

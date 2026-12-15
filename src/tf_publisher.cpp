@@ -51,16 +51,10 @@ int main(int argc, char ** argv)
   auto tf_pub = std::make_shared<tf_visual_tools::RvizTFPublisher>();
   spinner->add_node(tf_pub);
 
-  std::thread spinner_thread([&spinner]()
-    {spinner->spin();});
+  // The node owns a 20 ms wall timer for publishing, so the executor drives
+  // both the subscriptions and the periodic output on its own.
+  spinner->spin();
 
-  rclcpp::Rate rate(50.0); // match the vehicle's existing lidar TF publisher
-  while (rclcpp::ok()) {
-    tf_pub->publishTFs();
-    rate.sleep();
-  }
-
-  spinner_thread.join();
   rclcpp::shutdown();
   return 0;
 }

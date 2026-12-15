@@ -51,24 +51,31 @@ RvizTFPublisher::RvizTFPublisher()
 {
   manage_existing_tf_ = this->declare_parameter("manage_existing_tf", false);
   forwarding_enabled_ = this->declare_parameter("forwarding_enabled", manage_existing_tf_);
-  // forwarding_enabled 从 false → true 时立即补发缓存中的 TF
+  forwarding_was_enabled_ = forwarding_enabled_;
+  // Validate only. This callback runs before the parameter is committed and may
+  // be invoked from any executor thread, so it must neither publish nor change
+  // the forwarding state; a rejected set would otherwise leave it inconsistent.
+  // The next publish cycle notices the false -> true edge and sends the cache.
   forwarding_callback_handle_ = this->add_on_set_parameters_callback(
     [this](const std::vector<rclcpp::Parameter> & parameters) {
-      std::lock_guard<std::mutex> lock(tf_mutex_);
       rcl_interfaces::msg::SetParametersResult result;
       result.successful = true;
       for (const auto & parameter : parameters) {
-        if (parameter.get_name() == "forwarding_enabled" && parameter.get_type() == rclcpp::ParameterType::PARAMETER_BOOL)
+        if (parameter.get_name() == "forwarding_enabled" &&
+        parameter.get_type() != rclcpp::ParameterType::PARAMETER_BOOL)
         {
-          const bool was_enabled = forwarding_enabled_;
-          forwarding_enabled_ = parameter.as_bool();
-          if (forwarding_enabled_ && !was_enabled)
-            publishCachedTFs();
+          result.successful = false;
+          result.reason = "forwarding_enabled must be a bool";
         }
       }
       return result;
     });
 
+  // A wall timer, not rclcpp::Rate in the main thread: the publish period must
+  // stay 20 ms even when use_sim_time makes the ROS clock jump or pause during
+  // bag replay. Driving it from the executor also removes the second thread.
+  publish_timer_ = this->create_wall_timer(
+    std::chrono::milliseconds(20), std::bind(&RvizTFPublisher::publishTFs, this));
   // Ordinary tf_visual_tools must not claim the vehicle's static TF topic.
   // Only the isolated calibration proxy may publish calibrated static TF.
   if (manage_existing_tf_) {
@@ -96,7 +103,9 @@ RvizTFPublisher::RvizTFPublisher()
     original_static_tf_sub_ = this->create_subscription<tf2_msgs::msg::TFMessage>(
       "/tf_static_original", rclcpp::QoS(100).transient_local(),
       [this](const tf2_msgs::msg::TFMessage::SharedPtr msg) {receiveOriginalTF(msg, true);});
-    RCLCPP_WARN(get_logger(), "TF calibration proxy active. Original topics: /tf_original and /tf_static_original");
+    RCLCPP_WARN(
+      get_logger(),
+      "TF calibration proxy active. Original topics: /tf_original and /tf_static_original");
     // The proxy cannot silence a publisher it did not start. If another node
     // also writes /tf or /tf_static, TF2 keeps whichever parent arrives first
     // and silently drops the other, so an override would look like a no-op.
@@ -124,11 +133,23 @@ RvizTFPublisher::RvizTFPublisher()
   }
 }
 
+void RvizTFPublisher::publishStatic(const tf2_msgs::msg::TFMessage & message)
+{
+  // Only proxy mode owns a static publisher. Guarding here keeps every caller
+  // safe even if one is reached with no /tf_static publisher configured.
+  if (!static_tf_pub_ || message.transforms.empty()) {
+    return;
+  }
+  static_tf_pub_->publish(message);
+}
+
 /// @brief 缓存收到的原始 TF，并在需要时转发给 /tf 或 /tf_static
 /// @details dynamic TF 由 publishTFs() 定时转发，static TF 立即转发
-/// @param msg 
-/// @param is_static 
-void RvizTFPublisher::receiveOriginalTF(const tf2_msgs::msg::TFMessage::SharedPtr msg, bool is_static)
+/// @param msg
+/// @param is_static
+void RvizTFPublisher::receiveOriginalTF(
+  const tf2_msgs::msg::TFMessage::SharedPtr msg,
+  bool is_static)
 {
   tf2_msgs::msg::TFMessage forwarded;
   {
@@ -150,9 +171,7 @@ void RvizTFPublisher::receiveOriginalTF(const tf2_msgs::msg::TFMessage::SharedPt
       }
     }
   }
-  if (forwarded.transforms.empty())
-    return;  
-  static_tf_pub_->publish(forwarded);
+  publishStatic(forwarded);
 }
 
 /// Add or update a TF in the active management list.
@@ -283,7 +302,7 @@ void RvizTFPublisher::publishCalibratedTF(const geometry_msgs::msg::TransformSta
   const std::string key = tfKey(tf);
   if (original_static_tfs_.count(key)) {
     msg.transforms.push_back(tf);
-    static_tf_pub_->publish(msg);
+    publishStatic(msg);
   } else {
     calibrated_tf.header.stamp = this->get_clock()->now();
     msg.transforms.push_back(calibrated_tf);
@@ -301,7 +320,7 @@ void RvizTFPublisher::publishRestoredTF(const geometry_msgs::msg::TransformStamp
   tf2_msgs::msg::TFMessage restored;
   if (original_static_tfs_.count(key)) {
     restored.transforms.push_back(original_static_tfs_.at(key));
-    static_tf_pub_->publish(restored);
+    publishStatic(restored);
   }
   if (original_dynamic_tfs_.count(key)) {
     restored.transforms.clear();
@@ -342,9 +361,7 @@ void RvizTFPublisher::publishCachedTFs()
       override == active_tfs_.end() || !isOverridden(*override) ?
       original : *override);
   }
-  if (!static_message.transforms.empty()) {
-    static_tf_pub_->publish(static_message);
-  }
+  publishStatic(static_message);
   publishOverriddenTFs();
 }
 
@@ -352,6 +369,17 @@ void RvizTFPublisher::publishCachedTFs()
 void RvizTFPublisher::publishTFs()
 {
   std::lock_guard<std::mutex> lock(tf_mutex_);
+  // The set-parameters callback only validates, so the cached member has to be
+  // refreshed from the committed parameter here. Reading it in the callback
+  // would be wrong too: that callback runs before the value is committed.
+  forwarding_enabled_ = this->get_parameter("forwarding_enabled").as_bool();
+  // Enabling forwarding has to flush the cached tree once. Doing it here rather
+  // than in the parameter callback keeps the DDS publish out of that callback.
+  const bool just_enabled = forwarding_enabled_ && !forwarding_was_enabled_;
+  forwarding_was_enabled_ = forwarding_enabled_;
+  if (manage_existing_tf_ && just_enabled) {
+    publishCachedTFs();
+  }
   if (manage_existing_tf_) {
     if (forwarding_enabled_) {
       tf2_msgs::msg::TFMessage message;
@@ -421,7 +449,8 @@ void RvizTFPublisher::checkCompetingPublishers()
 }
 
 /// Save the complete discovered TF tree and every active override to a snapshot file.
-void RvizTFPublisher::saveSnapshot(const tf_visual_tools::srv::Snapshot::Request::SharedPtr request,
+void RvizTFPublisher::saveSnapshot(
+  const tf_visual_tools::srv::Snapshot::Request::SharedPtr request,
   tf_visual_tools::srv::Snapshot::Response::SharedPtr response)
 {
   std::lock_guard<std::mutex> lock(tf_mutex_);
@@ -457,7 +486,8 @@ void RvizTFPublisher::saveSnapshot(const tf_visual_tools::srv::Snapshot::Request
 }
 
 /// Fill a snapshot service response with original and effective TF states.
-void RvizTFPublisher::fillSnapshotResponse(const std::map<std::string, SnapshotEntry> & entries,
+void RvizTFPublisher::fillSnapshotResponse(
+  const std::map<std::string, SnapshotEntry> & entries,
   tf_visual_tools::srv::Snapshot::Response::SharedPtr response)
 {
   response->original.clear();
@@ -491,7 +521,8 @@ bool RvizTFPublisher::transformEqual(
 }
 
 /// Load and validate a snapshot before replacing the active override state.
-void RvizTFPublisher::loadSnapshot(const tf_visual_tools::srv::Snapshot::Request::SharedPtr request,
+void RvizTFPublisher::loadSnapshot(
+  const tf_visual_tools::srv::Snapshot::Request::SharedPtr request,
   tf_visual_tools::srv::Snapshot::Response::SharedPtr response)
 {
   std::lock_guard<std::mutex> lock(tf_mutex_);

@@ -120,6 +120,7 @@ if(BUILD_TESTING)
   foreach(proxy_case IN ITEMS dynamic_override_latest_restore_and_timestamp
                               legacy_topics_and_snapshot_mismatch_are_rejected
                               static_is_not_periodically_republished
+                              static_override_then_restore_message_sequence
                               static_update_restore_and_complete_snapshot)
     ament_add_pytest_test(test_proxy_${proxy_case} test/test_calibration_proxy.py
       TIMEOUT 40

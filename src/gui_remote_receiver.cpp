@@ -95,7 +95,8 @@ void TFRemoteReceiver::shutdown()
   }
 }
 
-bool TFRemoteReceiver::snapshot(const std::string & service, const std::string & path,
+bool TFRemoteReceiver::snapshot(
+  const std::string & service, const std::string & path,
   tf_visual_tools::srv::Snapshot::Response & response)
 {
   auto client = service == "save" ? save_snapshot_client_ : load_snapshot_client_;

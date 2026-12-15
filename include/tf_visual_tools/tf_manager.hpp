@@ -64,7 +64,10 @@ class RvizTFPublisher : public rclcpp::Node
 {
 public:
   RvizTFPublisher();
+  /// Wall-timer callback; also drives forwarding in proxy mode.
   void publishTFs();
+
+private:
   void receiveOriginalTF(const tf2_msgs::msg::TFMessage::SharedPtr msg, bool is_static);
   void publishCalibratedTF(const geometry_msgs::msg::TransformStamped & tf);
   bool isOverridden(const geometry_msgs::msg::TransformStamped & tf) const;
@@ -76,8 +79,8 @@ public:
   void fillSnapshotResponse(
     const std::map<std::string, SnapshotEntry> & entries,
     tf_visual_tools::srv::Snapshot::Response::SharedPtr response);
-
-private:
+  /// Publish on /tf_static; a no-op outside proxy mode, where no such publisher exists.
+  void publishStatic(const tf2_msgs::msg::TFMessage & message);
   void removeTF(const geometry_msgs::msg::TransformStamped::SharedPtr remove_tf_msg);
   void createTF(const geometry_msgs::msg::TransformStamped::SharedPtr create_tf_msg);
   void enableTF(const geometry_msgs::msg::TransformStamped::SharedPtr enable_tf_msg);
@@ -92,6 +95,7 @@ private:
   void checkCompetingPublishers();
 
   rclcpp::TimerBase::SharedPtr conflict_timer_;
+  rclcpp::TimerBase::SharedPtr publish_timer_;
   rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr forwarding_callback_handle_;
   rclcpp::Subscription<geometry_msgs::msg::TransformStamped>::SharedPtr create_tf_sub_;
   rclcpp::Subscription<geometry_msgs::msg::TransformStamped>::SharedPtr enable_tf_sub_;
@@ -107,6 +111,8 @@ private:
   bool conflict_reported_ = false;
   bool manage_existing_tf_;
   bool forwarding_enabled_;
+  // Last value handled by the publish cycle, to catch a false -> true edge.
+  bool forwarding_was_enabled_ = false;
   std::mutex tf_mutex_;
   std::vector<std::string> overridden_tfs_;
   std::vector<geometry_msgs::msg::TransformStamped> active_tfs_;
