@@ -15,15 +15,20 @@ from launch_ros.actions import Node
 def generate_launch_description():
     """Create map -> odom -> base_link -> imu_link -> rslidar in one publisher."""
     use_sim_time = LaunchConfiguration('use_sim_time')
+    tf_static_topic = LaunchConfiguration('tf_static_topic')
     return LaunchDescription([
         DeclareLaunchArgument(
             'use_sim_time', default_value='true',
             description='Use /clock during rosbag replay; false for live sensors'),
+        DeclareLaunchArgument(
+            'tf_static_topic', default_value='/tf_static',
+            description='Topic to publish on; /tf_static_original when a proxy owns /tf_static'),
         Node(
             package='tf_visual_tools', executable='airy_static_tf_publisher.py',
             name='airy_static_tf_publisher',
             parameters=[{
                 'use_sim_time': use_sim_time,
+                'tf_static_topic': tf_static_topic,
                 # 'x y z roll pitch yaw' (rad) or 'x y z qx qy qz qw'
                 'map_to_odom': '0 0 0 0 0 0',
                 'odom_to_base': '0 0 0 0 0 0',

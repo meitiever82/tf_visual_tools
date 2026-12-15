@@ -5,7 +5,8 @@ import math
 from geometry_msgs.msg import TransformStamped
 import rclpy
 from rclpy.executors import ExternalShutdownException
-import tf2_ros
+from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile
+from tf2_msgs.msg import TFMessage
 
 # name: (parent, child, default 'x y z roll pitch yaw' or 'x y z qx qy qz qw')
 EDGES = {
@@ -49,13 +50,19 @@ def make_transform(node, parent, child, text):
 def main():
     rclpy.init()
     node = rclpy.create_node('airy_static_tf_publisher')
-    broadcaster = tf2_ros.StaticTransformBroadcaster(node)
+    # tf2_ros hard-codes /tf_static, but the calibration proxy has to receive
+    # this tree on /tf_static_original, so the topic is a parameter.
+    topic = node.declare_parameter('tf_static_topic', '/tf_static').value
+    publisher = node.create_publisher(
+        TFMessage, topic,
+        QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
+                   history=HistoryPolicy.KEEP_LAST))
     transforms = []
     for name, (parent, child, default) in EDGES.items():
         text = node.declare_parameter(name, default).value
         transforms.append(make_transform(node, parent, child, text))
         node.get_logger().info(f'{parent} -> {child}: {text}')
-    broadcaster.sendTransform(transforms)
+    publisher.publish(TFMessage(transforms=transforms))
     try:
         rclpy.spin(node)
     except (KeyboardInterrupt, ExternalShutdownException):

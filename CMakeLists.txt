@@ -99,6 +99,7 @@ install(DIRECTORY
 install(PROGRAMS
   scripts/isolate_static_tf_publisher.sh
   scripts/airy_static_tf_publisher.py
+  scripts/airy_dynamic_tf_publisher.py
   scripts/resolve_original_parameters.py
   scripts/publisher_command.py
   scripts/restart_publisher.py
