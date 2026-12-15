@@ -77,12 +77,9 @@ ament_target_dependencies(tf_publisher_node
   tf2_msgs
 )
 target_link_libraries(tf_publisher_node tf_visual_tools_gui)
-
-add_executable(tf_import_probe src/tf_import_probe.cpp)
-ament_target_dependencies(tf_import_probe rclcpp tf2 tf2_geometry_msgs)
-target_link_libraries(tf_import_probe tf_visual_tools_gui)
 target_link_libraries(tf_visual_tools_gui ${tf_visual_tools_typesupport})
-install(TARGETS tf_publisher_node tf_import_probe
+
+install(TARGETS tf_publisher_node
   DESTINATION lib/${PROJECT_NAME}
 )
 install(DIRECTORY include/

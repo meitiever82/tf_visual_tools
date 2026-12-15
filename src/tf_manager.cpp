@@ -45,6 +45,7 @@
 namespace tf_visual_tools
 {
 
+/// Initialize the TF publisher, subscriptions, proxy services, and forwarding parameters.
 RvizTFPublisher::RvizTFPublisher()
 : Node("tf_publisher")
 {
@@ -123,6 +124,10 @@ RvizTFPublisher::RvizTFPublisher()
   }
 }
 
+/// @brief 缓存收到的原始 TF，并在需要时转发给 /tf 或 /tf_static
+/// @details dynamic TF 由 publishTFs() 定时转发，static TF 立即转发
+/// @param msg 
+/// @param is_static 
 void RvizTFPublisher::receiveOriginalTF(const tf2_msgs::msg::TFMessage::SharedPtr msg, bool is_static)
 {
   tf2_msgs::msg::TFMessage forwarded;
@@ -145,12 +150,12 @@ void RvizTFPublisher::receiveOriginalTF(const tf2_msgs::msg::TFMessage::SharedPt
       }
     }
   }
-  if (forwarded.transforms.empty()) {
-    return;
-  }
+  if (forwarded.transforms.empty())
+    return;  
   static_tf_pub_->publish(forwarded);
 }
 
+/// Add or update a TF in the active management list.
 void RvizTFPublisher::createTF(const geometry_msgs::msg::TransformStamped::SharedPtr create_tf_msg)
 {
   std::lock_guard<std::mutex> lock(tf_mutex_);
@@ -174,6 +179,7 @@ void RvizTFPublisher::createTF(const geometry_msgs::msg::TransformStamped::Share
   active_tfs_.push_back(*create_tf_msg);
 }
 
+/// Validate and enable a calibrated override for a TF.
 void RvizTFPublisher::enableTF(const geometry_msgs::msg::TransformStamped::SharedPtr enable_tf_msg)
 {
   std::lock_guard<std::mutex> lock(tf_mutex_);
@@ -215,6 +221,7 @@ void RvizTFPublisher::enableTF(const geometry_msgs::msg::TransformStamped::Share
   }
 }
 
+/// Remove a calibrated override and restore the original TF.
 void RvizTFPublisher::removeTF(const geometry_msgs::msg::TransformStamped::SharedPtr remove_tf_msg)
 {
   std::lock_guard<std::mutex> lock(tf_mutex_);
@@ -235,6 +242,7 @@ void RvizTFPublisher::removeTF(const geometry_msgs::msg::TransformStamped::Share
   }
 }
 
+/// Update the transform value for an existing managed TF.
 void RvizTFPublisher::updateTF(const geometry_msgs::msg::TransformStamped::SharedPtr update_tf_msg)
 {
   std::lock_guard<std::mutex> lock(tf_mutex_);
@@ -256,12 +264,14 @@ void RvizTFPublisher::updateTF(const geometry_msgs::msg::TransformStamped::Share
   }
 }
 
+/// Check whether a TF edge currently has a calibrated override.
 bool RvizTFPublisher::isOverridden(const geometry_msgs::msg::TransformStamped & tf) const
 {
   const std::string key = tf.header.frame_id + "/" + tf.child_frame_id;
   return std::find(overridden_tfs_.begin(), overridden_tfs_.end(), key) != overridden_tfs_.end();
 }
 
+/// Publish one newly calibrated TF to the appropriate dynamic or static topic.
 void RvizTFPublisher::publishCalibratedTF(const geometry_msgs::msg::TransformStamped & tf)
 {
   if (!forwarding_enabled_) {
@@ -281,6 +291,7 @@ void RvizTFPublisher::publishCalibratedTF(const geometry_msgs::msg::TransformSta
   }
 }
 
+/// Publish the cached original value after removing a calibrated override.
 void RvizTFPublisher::publishRestoredTF(const geometry_msgs::msg::TransformStamped & tf)
 {
   if (!forwarding_enabled_) {
@@ -301,6 +312,7 @@ void RvizTFPublisher::publishRestoredTF(const geometry_msgs::msg::TransformStamp
   }
 }
 
+/// Periodically republish dynamic TF edges that currently have overrides.
 void RvizTFPublisher::publishOverriddenTFs()
 {
   const auto stamp = this->get_clock()->now();
@@ -318,6 +330,7 @@ void RvizTFPublisher::publishOverriddenTFs()
   }
 }
 
+/// Republish cached static TFs and all active dynamic overrides.
 void RvizTFPublisher::publishCachedTFs()
 {
   tf2_msgs::msg::TFMessage static_message;
@@ -335,6 +348,7 @@ void RvizTFPublisher::publishCachedTFs()
   publishOverriddenTFs();
 }
 
+/// Publish the active TF state periodically or forward cached originals in proxy mode.
 void RvizTFPublisher::publishTFs()
 {
   std::lock_guard<std::mutex> lock(tf_mutex_);
@@ -367,6 +381,7 @@ void RvizTFPublisher::publishTFs()
   }
 }
 
+/// Warn once if another node also publishes to /tf or /tf_static.
 void RvizTFPublisher::checkCompetingPublishers()
 {
   if (conflict_reported_ || !manage_existing_tf_) {
@@ -405,8 +420,8 @@ void RvizTFPublisher::checkCompetingPublishers()
     "ROS_DOMAIN_ID.", message.c_str());
 }
 
-void RvizTFPublisher::saveSnapshot(
-  const tf_visual_tools::srv::Snapshot::Request::SharedPtr request,
+/// Save the complete discovered TF tree and every active override to a snapshot file.
+void RvizTFPublisher::saveSnapshot(const tf_visual_tools::srv::Snapshot::Request::SharedPtr request,
   tf_visual_tools::srv::Snapshot::Response::SharedPtr response)
 {
   std::lock_guard<std::mutex> lock(tf_mutex_);
@@ -441,8 +456,8 @@ void RvizTFPublisher::saveSnapshot(
   }
 }
 
-void RvizTFPublisher::fillSnapshotResponse(
-  const std::map<std::string, SnapshotEntry> & entries,
+/// Fill a snapshot service response with original and effective TF states.
+void RvizTFPublisher::fillSnapshotResponse(const std::map<std::string, SnapshotEntry> & entries,
   tf_visual_tools::srv::Snapshot::Response::SharedPtr response)
 {
   response->original.clear();
@@ -464,6 +479,7 @@ void RvizTFPublisher::fillSnapshotResponse(
   }
 }
 
+/// Compare transforms, accounting for the two equivalent signs of a unit quaternion.
 bool RvizTFPublisher::transformEqual(
   const geometry_msgs::msg::Transform & left,
   const geometry_msgs::msg::Transform & right) const
@@ -474,8 +490,8 @@ bool RvizTFPublisher::transformEqual(
   return left.translation == right.translation && std::abs(dot - 1.0) <= 1e-6;
 }
 
-void RvizTFPublisher::loadSnapshot(
-  const tf_visual_tools::srv::Snapshot::Request::SharedPtr request,
+/// Load and validate a snapshot before replacing the active override state.
+void RvizTFPublisher::loadSnapshot(const tf_visual_tools::srv::Snapshot::Request::SharedPtr request,
   tf_visual_tools::srv::Snapshot::Response::SharedPtr response)
 {
   std::lock_guard<std::mutex> lock(tf_mutex_);
