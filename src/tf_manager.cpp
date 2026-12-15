@@ -99,6 +99,11 @@ RvizTFPublisher::RvizTFPublisher()
     RCLCPP_WARN(
       get_logger(),
       "TF calibration proxy active. Original topics: /tf_original and /tf_static_original");
+    // The proxy cannot silence a publisher it did not start. If another node
+    // also writes /tf or /tf_static, TF2 keeps whichever parent arrives first
+    // and silently drops the other, so an override would look like a no-op.
+    conflict_timer_ = this->create_wall_timer(
+      std::chrono::seconds(3), std::bind(&RvizTFPublisher::checkCompetingPublishers, this));
     save_snapshot_service_ = this->create_service<tf_visual_tools::srv::Snapshot>(
       "/tf_visual_tools/save_snapshot",
       std::bind(
@@ -137,22 +142,18 @@ void RvizTFPublisher::receiveOriginalTF(
         previous->second.header.stamp != tf.header.stamp);
       cache[key] = tf;
       if (forwarding_enabled_ && changed && !isOverridden(tf)) {
-        auto effective = tf;
-        if (!is_static) {
-          effective.header.stamp = this->get_clock()->now();
+        // Dynamic transforms are republished by publishTFs() at a fixed rate,
+        // so forwarding them here as well would double the output rate.
+        if (is_static) {
+          forwarded.transforms.push_back(tf);
         }
-        forwarded.transforms.push_back(effective);
       }
     }
   }
   if (forwarded.transforms.empty()) {
     return;
   }
-  if (is_static) {
-    static_tf_pub_->publish(forwarded);
-  } else {
-    tf_pub_->publish(forwarded);
-  }
+  static_tf_pub_->publish(forwarded);
 }
 
 void RvizTFPublisher::createTF(const geometry_msgs::msg::TransformStamped::SharedPtr create_tf_msg)
@@ -369,6 +370,44 @@ void RvizTFPublisher::publishTFs()
   if (!msg.transforms.empty()) {
     tf_pub_->publish(msg);
   }
+}
+
+void RvizTFPublisher::checkCompetingPublishers()
+{
+  if (conflict_reported_ || !manage_existing_tf_) {
+    conflict_timer_->cancel();
+    return;
+  }
+  const std::string self = this->get_name();
+  std::string message;
+  for (const std::string & topic : {std::string("/tf_static"), std::string("/tf")}) {
+    std::vector<std::string> foreign;
+    for (const auto & endpoint : this->get_publishers_info_by_topic(topic)) {
+      if (endpoint.node_name() != self) {
+        foreign.push_back(endpoint.node_name());
+      }
+    }
+    if (!foreign.empty()) {
+      if (!message.empty()) {
+        message += "; ";
+      }
+      message += topic + " <- ";
+      for (std::size_t i = 0; i < foreign.size(); ++i) {
+        message += (i == 0 ? "" : ", ") + foreign[i];
+      }
+    }
+  }
+  if (message.empty()) {
+    return;
+  }
+  conflict_reported_ = true;
+  conflict_timer_->cancel();
+  RCLCPP_WARN(
+    get_logger(),
+    "Other nodes also advertise %s. This is harmless if they publish nothing, but if one of "
+    "them writes the same parent/child edge TF2 keeps whichever arrives first and the override "
+    "is dropped. Verify with 'ros2 topic echo' before calibrating, or give this stack a private "
+    "ROS_DOMAIN_ID.", message.c_str());
 }
 
 void RvizTFPublisher::saveSnapshot(

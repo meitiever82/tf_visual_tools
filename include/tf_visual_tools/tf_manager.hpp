@@ -89,6 +89,7 @@ private:
     const tf_visual_tools::srv::Snapshot::Request::SharedPtr request,
     tf_visual_tools::srv::Snapshot::Response::SharedPtr response);
   void publishCachedTFs();
+  void checkCompetingPublishers();
 
   rclcpp::Subscription<geometry_msgs::msg::TransformStamped>::SharedPtr create_tf_sub_;
   rclcpp::Subscription<geometry_msgs::msg::TransformStamped>::SharedPtr enable_tf_sub_;
@@ -109,6 +110,8 @@ private:
   rclcpp::Service<tf_visual_tools::srv::Snapshot>::SharedPtr save_snapshot_service_;
   rclcpp::Service<tf_visual_tools::srv::Snapshot>::SharedPtr load_snapshot_service_;
   rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr forwarding_callback_handle_;
+  rclcpp::TimerBase::SharedPtr conflict_timer_;
+  bool conflict_reported_ = false;
 };
 } // namespace tf_visual_tools
 

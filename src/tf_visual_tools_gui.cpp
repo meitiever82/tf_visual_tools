@@ -667,7 +667,7 @@ void manipulateTFTab::importExistingTF()
     QMessageBox::warning(this, tr("TF not available"), QString::fromStdString(error));
     return;
   }
-  if (transform.header.frame_id != parent || transform.child_frame_id != child) {
+  if (!remote_receiver_->isDirectParent(parent, child)) {
     QMessageBox::warning(
       this, tr("Indirect TF"),
       tr("This is a composed transform. Enter its actual direct parent and child frames."));

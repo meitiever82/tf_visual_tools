@@ -165,6 +165,15 @@ bool TFRemoteReceiver::lookupTransform(
   }
 }
 
+bool TFRemoteReceiver::isDirectParent(const std::string & parent, const std::string & child)
+{
+  std::string actual;
+  if (!tf_buffer_->_getParent(child, tf2::TimePointZero, actual)) {
+    return false;
+  }
+  return actual == parent;
+}
+
 void TFRemoteReceiver::addIMarkerMenuPub(int menu_index, const std::string & menu_name)
 {
   // replace ' ' with '_'

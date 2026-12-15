@@ -85,6 +85,9 @@ public:
     geometry_msgs::msg::TransformStamped & transform,
     std::string & error);
 
+  /// True when ``child`` names ``parent`` as its direct parent in the live tree.
+  bool isDirectParent(const std::string & parent, const std::string & child);
+
 private:
   TFRemoteReceiver();
   ~TFRemoteReceiver();
