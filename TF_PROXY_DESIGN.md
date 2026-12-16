@@ -11,6 +11,31 @@ ros2 launch tf_visual_tools tf_publisher.launch.py
 普通模式不能用来调整已有的 TF tree：原发布器仍在写同样的帧，TF2 对同一
 `parent/child` 只保留先到的那条边。要微调已有 tree 必须用下面的代理模式。
 
+## 普通模式与代理模式对比
+
+| 方面        | 普通模式                     | 代理模式                                         |
+| ----------- | ---------------------------- | ------------------------------------------------ |
+| 启动        | `tf_publisher.launch.py`   | `tf_publisher_takeover.launch.py`              |
+| 主要用途    | 新建、演示和操纵自己的 TF    | 微调一棵已经存在的 TF tree                       |
+| 发布话题    | 只发布 `/tf`，50 Hz        | 独占 `/tf` 和 `/tf_static`                   |
+| 原始 tree   | 不读取、不缓存               | 从 `_original` 话题读取并缓存整棵树            |
+| Static 语义 | 启用的 TF 也周期发到 `/tf` | 保持 static，变化时写 `/tf_static`             |
+| 取消调整    | 删除自己创建的 TF            | 恢复该边的缓存原始值                             |
+| 快照        | 保存自己创建的 TF            | 保存整棵树的原始值、生效值、类型和 modified 标志 |
+| 操作和风险  | 简单，不停止或修改原发布器   | 需要正确重定向源并处理发布者冲突                 |
+
+普通模式的优点是启动简单、适合新建坐标系和交互式标记，不干预其他节点；
+缺点是原发布器继续写同名边时，插件值不能可靠地取代它，也没有可恢复的
+原始缓存。代理模式的优点是只覆盖选中的边、保持原始 static/dynamic 类型、
+可恢复原值且下游订阅无需修改；代价是启动顺序、源话题和 ROS 域都要配置正确。
+
+普通模式的 **Enable publishing** 只启用插件内的 TF，**不等于接管原始 tree**。
+代理可以读取并微调已发现的直接边，但不能凭自身停止车辆 bring-up 已经启动的
+外部发布器；真实车辆接管仍需后文的隔离脚本。
+
+选择建议：新建 TF、学习工具或简单演示用普通模式；本地已有 tree 的标定用
+代理模式；真车外部发布器使用代理加运行时接管脚本。
+
 ## 代理模式快速上手
 
 两个终端。第一条启动代理和 RViz：
@@ -23,21 +48,79 @@ ros2 launch tf_visual_tools tf_publisher_takeover.launch.py
 第二条命令。演示静态树：
 
 ```bash
-ros2 launch tf_visual_tools airy_tf_tree.launch.py \
-  tf_static_topic:=/tf_static_original use_sim_time:=false
+ros2 launch tf_visual_tools airy_static_tree.launch.py \
+  tf_static_topic:=/tf_static_original
 ```
 
 演示动态树（二选一，不要同时启动）：
 
 ```bash
 ros2 launch tf_visual_tools airy_dynamic_tree.launch.py \
-  tf_topic:=/tf_original use_sim_time:=false
+  tf_topic:=/tf_original
 ```
 
 **topic 参数必须带。** 两个 tree launch 默认发布真实的 `/tf`、`/tf_static`；
 不带参数就会与代理冲突，表现为 `/tf_static` 有两个发布者而代理在
 `/tf_static_original` 上收不到任何数据。想回到一条命令启动静态树，用
-`tf_source_launch:=airy_tf_tree.launch.py`。
+`tf_source_launch:=airy_static_tree.launch.py`。
+
+## Airy 演示树：两个 launch 与两个发布节点
+
+这里不是四种模式，而是两组“launch 配置 + 实际发布节点”：
+
+| 文件                                     | 角色                    | 行为                                                                           |
+| ---------------------------------------- | ----------------------- | ------------------------------------------------------------------------------ |
+| `launch/airy_static_tree.launch.py`    | 静态树的启动配置        | 启动静态节点并传入四条边和 topic 参数                                          |
+| `launch/airy_dynamic_tree.launch.py`   | 动态树的启动配置        | 启动动态节点并传入四条边、topic 和周期参数                                     |
+| `scripts/airy_static_tf_publisher.py`  | 真正的 static 发布节点  | 四条边合并为一条消息，以 transient-local QoS 发到 `/tf_static`，启动时发一次 |
+| `scripts/airy_dynamic_tf_publisher.py` | 真正的 dynamic 发布节点 | 默认每 0.02 秒刷新时间戳，以 50 Hz 发到 `/tf`                                |
+
+两组发布的演示树和默认数值相同：
+
+```text
+map -> odom -> base_link -> imu_link -> rslidar
+```
+
+区别是 **TF 类型和发布语义，不是外参数值**。static 适合固定外参，后加入的
+RViz 也能收到保留消息；dynamic 用于测试周期转发和时间戳更新。两组会发布
+相同的四条边，所以不要同时启动，否则是在制造同名边的竞争，不是互补。
+
+### 直接使用发布节点
+
+两个 Python 节点本身就是完整实现，不是只能由 launch 调用，也不能用
+`ros2 launch` 直接启动。跳过 launch 时可以用 `ros2 run`：
+
+```bash
+# 独立使用，直接发布正式 static TF
+ros2 run tf_visual_tools airy_static_tf_publisher.py
+
+# 配合代理，源必须改发 /tf_static_original
+ros2 run tf_visual_tools airy_static_tf_publisher.py \
+  --ros-args -p tf_static_topic:=/tf_static_original
+
+# 独立使用，直接发布正式 dynamic TF
+ros2 run tf_visual_tools airy_dynamic_tf_publisher.py
+
+# 配合代理，源必须改发 /tf_original
+ros2 run tf_visual_tools airy_dynamic_tf_publisher.py \
+  --ros-args -p tf_topic:=/tf_original
+```
+
+两个演示 launch 的 `use_sim_time` 默认都是 `false`，实时使用时不用额外传入；
+节点本身不声明这个参数，只有确实使用 `/clock` 的自定义节点才需要配置它。
+
+launch 与 `ros2 run` 的取舍：launch 更短、集中保存演示参数，适合重复启动；
+直接运行节点更明确，适合调试节点本身。两种方式发布的 TF 没有区别，目录名
+也不影响发布能力。`CMakeLists.txt` 必须把两个脚本安装到包的 `lib/` 目录，
+`ros2 run` 才能找到它们。
+
+这两个实现使用普通 `rclpy` publisher，而不是 `tf2_ros` broadcaster。ROS 2
+没有规定必须使用 broadcaster 类：static/dynamic 的区别是话题、QoS 和发布方式，
+消息类型都是 `tf2_msgs/TFMessage`。普通 publisher 允许通过参数修改话题名，
+正好满足代理的 `_original` 重定向；两个 broadcaster 类则硬编码正式话题名。
+
+**无论选 launch 还是直接运行节点，代理模式下的话题重定向都不能省。** 源与
+代理同时写正式 `/tf` 或 `/tf_static`，就会产生冲突。
 
 调整时在 **Manipulate** 页导入**直接边**：父帧填 `from:`，子帧填 `to:`。
 `base_link` 到 `rslidar` 是经由 `imu_link` 组合出来的间接变换，面板会用

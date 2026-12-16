@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Publish the whole Airy static TF tree from one node, like the vehicle publisher."""
+"""
+Publish the whole Airy static TF tree from one node, like the vehicle publisher.
+
+Author: Steve GUO.
+"""
+
 import math
 
 from geometry_msgs.msg import TransformStamped

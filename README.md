@@ -85,6 +85,23 @@ slow  o
 
 ## Calibrating an existing TF tree (proxy mode)
 
+### Normal mode or proxy mode
+
+| Aspect | Normal mode | Proxy mode |
+| --- | --- | --- |
+| Purpose | Create and manipulate your own TFs | Fine-tune an existing tree |
+| Output | `/tf` at 50 Hz | Owns `/tf` and `/tf_static` |
+| Original tree | Not read or cached | Cached from the `_original` topics |
+| Static semantics | Enabled TFs use periodic `/tf` | Static edges stay on `/tf_static` |
+| Disable/remove | Removes your TF | Restores the cached original |
+| Setup | Simple; leaves other nodes alone | Requires source redirection and conflict handling |
+
+Normal mode is simpler and safer for demonstrations and new frames, but it cannot
+reliably replace an edge that another publisher still writes. Proxy mode can
+override selected direct edges while forwarding the rest, preserve their original
+type and restore their original values. It cannot stop an externally launched
+vehicle publisher by itself.
+
 Normal mode above publishes the TFs you create on `/tf`. It never touches another
 node's output, so an existing tree cannot be adjusted that way: the original
 publisher keeps writing the same frames and TF2 keeps whichever value arrives
@@ -112,22 +129,51 @@ ros2 launch tf_visual_tools tf_publisher_takeover.launch.py
 It prints the second command for you. For the demo static tree:
 
 ```bash
-ros2 launch tf_visual_tools airy_tf_tree.launch.py \
-  tf_static_topic:=/tf_static_original use_sim_time:=false
+ros2 launch tf_visual_tools airy_static_tree.launch.py \
+  tf_static_topic:=/tf_static_original
 ```
 
 Or the demo dynamic tree (choose one, not both):
 
 ```bash
 ros2 launch tf_visual_tools airy_dynamic_tree.launch.py \
-  tf_topic:=/tf_original use_sim_time:=false
+  tf_topic:=/tf_original
 ```
 
 **The topic override is required.** Both tree launch files default to the real
 `/tf` and `/tf_static`; without the override they collide with the proxy, so
 `/tf_static` has two publishers and the proxy receives nothing. To have the
 first command start the static tree itself, pass
-`tf_source_launch:=airy_tf_tree.launch.py`.
+`tf_source_launch:=airy_static_tree.launch.py`.
+
+### Demo tree launch files and publisher nodes
+
+The Airy example consists of two launch configurations and two actual publisher
+nodes, not four launch files or four operating modes:
+
+| File | Role |
+| --- | --- |
+| `launch/airy_static_tree.launch.py` | Starts and configures the static publisher |
+| `launch/airy_dynamic_tree.launch.py` | Starts and configures the dynamic publisher |
+| `scripts/airy_static_tf_publisher.py` | Publishes all four edges once on `/tf_static` with transient-local QoS |
+| `scripts/airy_dynamic_tf_publisher.py` | Publishes the same four edges on `/tf` at 50 Hz with fresh timestamps |
+
+The default frame values are the same. Choose one tree, not both: running both
+would publish the same edges through competing sources. The launch files are
+convenient parameter wrappers; the Python nodes are complete publishers and can
+also be run directly. For example, with a proxy already running:
+
+```bash
+ros2 run tf_visual_tools airy_static_tf_publisher.py \
+  --ros-args -p tf_static_topic:=/tf_static_original
+```
+
+For the dynamic tree, use `airy_dynamic_tf_publisher.py` with
+`-p tf_topic:=/tf_original`. Do not pass these publisher scripts to
+`ros2 launch`; use `ros2 run`. The plain `tf2_ros` broadcaster classes are not
+required: these nodes publish `tf2_msgs/TFMessage` directly so their topics can
+be changed by parameters. The topic override remains mandatory with either
+launch or `ros2 run` whenever the proxy owns the official TF topics.
 
 If another stack on the same ROS domain publishes the same frames, put this
 whole session on a private domain so nothing else can win the frame:

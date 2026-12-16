@@ -18,15 +18,15 @@ without it they collide with the proxy.
 
 For the static tree, one command line::
 
-  ros2 launch tf_visual_tools airy_tf_tree.launch.py \
-    tf_static_topic:=/tf_static_original use_sim_time:=false
+  ros2 launch tf_visual_tools airy_static_tree.launch.py \
+    tf_static_topic:=/tf_static_original
 
 For the dynamic tree, one command line::
 
   ros2 launch tf_visual_tools airy_dynamic_tree.launch.py \
-    tf_topic:=/tf_original use_sim_time:=false
+    tf_topic:=/tf_original
 
-Pass ``tf_source_launch:=airy_tf_tree.launch.py`` to have this launch start the
+Pass ``tf_source_launch:=airy_static_tree.launch.py`` to have this launch start the
 static tree itself; that is the one-command form.
 
 Two redirection mechanisms are applied because they cover different node types:
@@ -87,10 +87,10 @@ def launch_source(context, *args, **kwargs):
         prefix = '' if domain in ('', 'inherit') else 'ROS_DOMAIN_ID=' + domain + ' '
         return [LogInfo(msg=(
             'No TF source started here. In another terminal run exactly one of:\n'
-            '  ' + prefix + 'ros2 launch tf_visual_tools airy_tf_tree.launch.py '
-            'tf_static_topic:=/tf_static_original use_sim_time:=false\n'
+            '  ' + prefix + 'ros2 launch tf_visual_tools airy_static_tree.launch.py '
+            'tf_static_topic:=/tf_static_original\n'
             '  ' + prefix + 'ros2 launch tf_visual_tools airy_dynamic_tree.launch.py '
-            'tf_topic:=/tf_original use_sim_time:=false\n'
+            'tf_topic:=/tf_original\n'
             'The topic override is required; without it the tree would publish on the '
             'real /tf and /tf_static and collide with this proxy.'))]
     if not os.path.isabs(source):

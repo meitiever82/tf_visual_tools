@@ -1,17 +1,9 @@
-'''
-Author: Steve GUO
-Date: 2026-12-15 11:54:51
-LastEditors: Steve GUO
-LastEditTime: 2026-12-15 20:22:56
-Description: content
-'''
 #!/usr/bin/env python3
-# Author: Steve GUO
-# Date: 2026-12-11 12:00:06
-# LastEditors: Steve GUO
-# LastEditTime: 2026-12-13 20:05:00
-# Description: content
-"""Publish the Airy static TF tree from one node, matching the vehicle layout."""
+"""
+Publish the Airy static TF tree from one node, matching the vehicle layout.
+
+Author: Steve GUO.
+"""
 
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
