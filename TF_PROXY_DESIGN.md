@@ -88,10 +88,10 @@ Dynamic 和 static 共用以下逻辑：
 
 统一操作逻辑，但不混淆 ROS 2 的 TF 类型：
 
-| 原始类型 | 输出 | 发布语义 |
-|---|---|---|
-| Dynamic | `/tf` | 以 50 Hz 发布当前缓存：已调整条目使用覆盖值，未调整条目使用缓存原值 |
-| Static | `/tf_static` | 使用 transient-local QoS；值变化时发布，不周期重发 |
+| 原始类型 | 输出           | 发布语义                                                            |
+| -------- | -------------- | ------------------------------------------------------------------- |
+| Dynamic  | `/tf`        | 以 50 Hz 发布当前缓存：已调整条目使用覆盖值，未调整条目使用缓存原值 |
+| Static   | `/tf_static` | 使用 transient-local QoS；值变化时发布，不周期重发                  |
 
 TF 不得从 static 转为 dynamic，也不得从 dynamic 转为 static。输出保留原 parent、child 和 static/dynamic 类型。Dynamic 使用新的发布时间，避免停用覆盖后旧时间戳继续压过原值；Static 保留原时间戳。
 
